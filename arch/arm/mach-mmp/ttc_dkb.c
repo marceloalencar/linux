@@ -71,6 +71,9 @@ static unsigned long ttc_dkb_pin_config[] __initdata = {
 	DF_WEn_DF_WEn,
 	DF_REn_DF_REn,
 	DF_RDY0_DF_RDY0,
+	/* one wire */
+	ONEWIRE_CLK_REQ,
+
 };
 
 static struct mtd_partition ttc_dkb_onenand_partitions[] = {
@@ -190,6 +193,7 @@ static void __init ttc_dkb_init(void)
 
 	/* on-chip devices */
 	pxa910_add_uart(1);
+	pxa910_add_1wire();
 #ifdef CONFIG_MTD_NAND_PXA3xx
 	pxa910_add_nand(&dkb_nand_info);
 #endif
