@@ -111,6 +111,13 @@ config UIO_PRUSS
 	  To compile this driver as a module, choose M here: the module
 	  will be called uio_pruss.
 
+config UIO_HDMI
+	tristate "Userspace HDMI driver"
+	depends on UIO && (CPU_MMP2 || CPU_MMP3)
+	default y
+	help
+	  Userspace IO interface to the Marvell hdmi controller.
+
 config UIO_CODA7542
        tristate "CODA7542 UIO device driver"
        depends on UIO
