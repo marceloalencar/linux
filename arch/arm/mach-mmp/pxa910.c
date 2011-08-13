@@ -31,6 +31,9 @@
 
 #define MFPR_VIRT_BASE	(APB_VIRT_BASE + 0x1e000)
 
+unsigned char __iomem *dmc_membase;
+EXPORT_SYMBOL(dmc_membase);
+
 static struct mfp_addr_map pxa910_mfp_addr_map[] __initdata =
 {
 	MFP_ADDR_X(GPIO0, GPIO54, 0xdc),
@@ -154,6 +157,7 @@ static int __init pxa910_init(void)
 		clkdev_add_table(ARRAY_AND_SIZE(pxa910_clkregs));
 	}
 
+	dmc_membase = ioremap(0xb0000000, 0x00001000);
 	return 0;
 }
 postcore_initcall(pxa910_init);
