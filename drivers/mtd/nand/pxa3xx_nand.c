@@ -1013,6 +1013,9 @@ KEEP_CONFIG:
 
 	chip->options = NAND_NO_AUTOINCR;
 	chip->options |= NAND_NO_READRDY;
+#ifdef CONFIG_PXA3XX_BBM
+		chip->options |= BBT_RELOCATION_IFBAD;
+#endif
 	if (host->reg_ndcr & NDCR_DWIDTH_M)
 		chip->options |= NAND_BUSWIDTH_16;
 
