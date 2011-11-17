@@ -1408,6 +1408,13 @@ config PL310_ERRATA_769419
 	  on systems with an outer cache, the store buffer is drained
 	  explicitly.
 
+config PJ4B_ERRATA_6315
+       bool "PJ4B errata 6315"
+       depends on CPU_PJ4B
+       help
+	  Replace DMB w. DSB when its necessary to enforce an ordering between an
+	  explicit load/store op and a set/way op.
+
 endmenu
 
 source "arch/arm/common/Kconfig"
