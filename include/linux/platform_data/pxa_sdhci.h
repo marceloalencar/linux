@@ -51,6 +51,7 @@ struct sdhci_pxa_platdata {
 	unsigned int	max_speed;
 	unsigned int	host_caps;
 	unsigned int	host_caps2;
+	unsigned int	host_caps_disable;
 	unsigned int	quirks;
 	unsigned int	quirks2;
 	unsigned int	pm_caps;
