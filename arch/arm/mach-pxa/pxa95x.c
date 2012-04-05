@@ -195,6 +195,9 @@ static struct mfp_addr_map pxa95x_mfp_addr_map[] __initdata = {
 
 	MFP_ADDR(RDY, 0x0200),
 
+	/*PMIC interrupt pin*/
+	MFP_ADDR(PMIC_INT, 0x204),
+
 	MFP_ADDR_END,
 };
 
