@@ -16,6 +16,6 @@ struct mmp_cam_pdata {
 	int (*init_clk)(struct device *dev, int init);
 	void (*enable_clk)(struct device *dev, int on);
 };
-
+int isppwr_power_control(int on);
 #endif
 
