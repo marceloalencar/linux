@@ -256,6 +256,7 @@ int clk_set_rate(struct clk *c, unsigned long rate)
 		rate = new_rate;
 	}
 
+	new_rate = rate;
 	ret = c->ops->setrate(c, rate);
 	if (ret)
 		goto out;
