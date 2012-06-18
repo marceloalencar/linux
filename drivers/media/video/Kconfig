@@ -1040,6 +1040,13 @@ config SOC_CAMERA_OV5642
 	help
 	  This is a V4L2 camera driver for the OmniVision OV5642 sensor
 
+config SOC_CAMERA_OV2659
+	tristate "ov2659 support"
+	depends on SOC_CAMERA && I2C
+	default n
+	help
+	  This driver supports OmniVision OV2659 2M camera, uses subdev arch.
+
 config SOC_CAMERA_OV6650
 	tristate "ov6650 sensor support"
 	depends on SOC_CAMERA && I2C
