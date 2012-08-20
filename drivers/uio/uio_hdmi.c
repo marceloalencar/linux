@@ -244,6 +244,9 @@ static int hdmi_probe(struct platform_device *pdev)
 	hi->uio_info.open = hdmi_open;
 	hi->uio_info.release = hdmi_release;
 	hi->uio_info.ioctl = hdmi_ioctl;
+#endif
+
+#if defined(CONFIG_CPU_MMP3)
 	ret = uio_register_device(&pdev->dev, &hi->uio_info);
 	if (ret) {
 		printk(KERN_ERR"%s: register device fails !!!\n", __func__);
