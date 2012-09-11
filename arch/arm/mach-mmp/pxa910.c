@@ -9,6 +9,7 @@
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/gpio-pxa.h>
 #include <linux/init.h>
 #include <linux/list.h>
 #include <linux/io.h>
@@ -23,6 +24,7 @@
 #include <mach/dma.h>
 #include <mach/mfp.h>
 #include <mach/devices.h>
+#include <mach/pm-pxa910.h>
 
 #include "common.h"
 #include "clock.h"
@@ -180,11 +182,18 @@ struct resource pxa910_resource_gpio[] = {
 	},
 };
 
+static struct pxa_gpio_platform_data pxa910_gpio_info __initdata = {
+	.gpio_set_wake = pxa910_set_wake,
+};
+
 struct platform_device pxa910_device_gpio = {
 	.name		= "pxa-gpio",
 	.id		= -1,
 	.num_resources	= ARRAY_SIZE(pxa910_resource_gpio),
 	.resource	= pxa910_resource_gpio,
+	.dev            = {
+		.platform_data  = &pxa910_gpio_info,
+	},
 };
 
 static struct resource pxa910_resource_rtc[] = {
