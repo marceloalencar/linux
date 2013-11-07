@@ -84,3 +84,6 @@ GTAGS
 *.orig
 *~
 \#*#
+# cgitinfo tool about
+kernel/gitinfo.S
+scripts/cgitinfo
