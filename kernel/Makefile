@@ -52,6 +52,7 @@ obj-$(CONFIG_PROVE_LOCKING) += spinlock.o
 obj-$(CONFIG_UID16) += uid16.o
 obj-$(CONFIG_MODULES) += module.o
 obj-$(CONFIG_KALLSYMS) += kallsyms.o
+obj-$(CONFIG_CGITINFO) += gitinfo.o
 obj-$(CONFIG_BSD_PROCESS_ACCT) += acct.o
 obj-$(CONFIG_KEXEC) += kexec.o
 obj-$(CONFIG_BACKTRACE_SELF_TEST) += backtracetest.o
@@ -121,6 +122,12 @@ $(obj)/config_data.h: $(obj)/config_data.gz FORCE
 	$(call filechk,ikconfiggz)
 
 $(obj)/time.o: $(obj)/timeconst.h
+
+targets += gitinfo.S
+quiet_cmd_cgitinfo = CGIT    $@
+      cmd_cgitinfo = $(CGITINFO) $(srctree) > $@
+$(obj)/gitinfo.S: FORCE
+	$(call cmd,cgitinfo)
 
 quiet_cmd_timeconst  = TIMEC   $@
       cmd_timeconst  = $(PERL) $< $(CONFIG_HZ) > $@
