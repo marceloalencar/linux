@@ -101,6 +101,19 @@ static struct pm_qos_object network_throughput_pm_qos = {
 };
 
 
+static BLOCKING_NOTIFIER_HEAD(cpuidle_block_notifier);
+static struct pm_qos_constraints cpuidle_block_constraints = {
+	.list = PLIST_HEAD_INIT(cpuidle_block_constraints.list),
+	.target_value = PM_QOS_CPUIDLE_BLOCK_DEFAULT_VALUE,
+	.default_value = PM_QOS_CPUIDLE_BLOCK_DEFAULT_VALUE,
+	.type = PM_QOS_MIN,
+	.notifiers = &cpuidle_block_notifier,
+};
+static struct pm_qos_object cpuidle_block_pm_qos = {
+	.constraints = &cpuidle_block_constraints,
+	.name = "cpuidle_block",
+};
+
 #define DECLARE_GPU_NOTIFIER(CORE, MINMAX, TYPE) \
 	static BLOCKING_NOTIFIER_HEAD(gpu_freq_##CORE##_##MINMAX##_notifier); \
 	static struct pm_qos_constraints gpu_freq_##CORE##_##MINMAX##_constraints = { \
@@ -127,12 +140,13 @@ static struct pm_qos_object *pm_qos_array[] = {
 	&cpu_dma_pm_qos,
 	&network_lat_pm_qos,
 	&network_throughput_pm_qos,
+	&cpuidle_block_pm_qos,
 	&gpu_freq_3d_min_pm_qos,
 	&gpu_freq_2d_min_pm_qos,
 	&gpu_freq_sh_min_pm_qos,
 	&gpu_freq_3d_max_pm_qos,
 	&gpu_freq_2d_max_pm_qos,
-	&gpu_freq_sh_max_pm_qos,
+	&gpu_freq_sh_max_pm_qos
 };
 
 static ssize_t pm_qos_power_write(struct file *filp, const char __user *buf,
