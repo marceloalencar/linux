@@ -629,5 +629,13 @@ config TILE_SROM
 	  device appear much like a simple EEPROM, and knows
 	  how to partition a single ROM for multiple purposes.
 
+config PXA9XX_ACIPC
+	tristate "PXA9xx AC-IPC Driver"
+	depends on ARCH_MMP
+	help
+	  Please say Y here if want to support Application to
+	  Communication Intel-Processor Communication on PXA988,
+	  PXA1088, PXA1U88 and PXA1928.
+
 endmenu
 
