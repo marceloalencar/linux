@@ -1149,7 +1149,7 @@ static int i2c_pxa_probe(struct platform_device *dev)
 	}
 
 	i2c->adap.owner   = THIS_MODULE;
-	i2c->adap.retries = 5;
+	i2c->adap.retries = 3;
 
 	spin_lock_init(&i2c->lock);
 	init_waitqueue_head(&i2c->wait);
