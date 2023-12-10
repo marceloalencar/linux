@@ -39,6 +39,8 @@
 
 #include "internal.h"
 
+unsigned long migrate_page_copy_count;
+
 /*
  * migrate_prep() needs to be called before we start compiling a list of pages
  * to be migrated using isolate_lru_page(). If scheduling work on other CPUs is
@@ -458,6 +460,8 @@ void migrate_page_copy(struct page *newpage, struct page *page)
 	ClearPageSwapCache(page);
 	ClearPagePrivate(page);
 	set_page_private(page, 0);
+
+	atomic_inc((atomic_t *)&migrate_page_copy_count);
 
 	/*
 	 * If any waiters have accumulated on the new page then

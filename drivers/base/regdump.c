@@ -12,7 +12,7 @@
 #include <linux/uaccess.h>
 #include <linux/seq_file.h>
 #include <linux/module.h>
-#include <linux/io.h>
+#include <asm/io.h>
 
 
 #define REGDUMP_READLINE_NUM		80
@@ -53,14 +53,14 @@ struct dentry *regdump_init_dentry(void)
 		return d_regdump;
 
 	if (!debugfs_initialized()) {
-		pr_warn("Debugfs not init yet!!!\n");
+		pr_warning("Debugfs not init yet!!!\n");
 		return NULL;
 	}
 
 	d_regdump = debugfs_create_dir("regdump", NULL);
 	if (!d_regdump && !once) {
 		once = 1;
-		pr_warn("Could not create debugfs directory 'regdump'\n");
+		pr_warning("Could not create debugfs directory 'regdump'\n");
 		return NULL;
 	}
 
@@ -90,7 +90,7 @@ static unsigned long regdump_read_region(struct regdump_ops *ops,
 		val = readb(ops->base + region->start);
 		break;
 	default:
-		pr_err("not valid reg size %lx\n", region->size);
+		printk(KERN_ERR "not valid reg size %lx\n", region->size);
 		return 0;
 	}
 
@@ -132,18 +132,18 @@ int dump_reg_to_console(void)
 	dump_access_lock();
 	list_for_each_entry_reverse(ops, &regdump_ops_list, node)
 	{
-		pr_emerg(" ======== dump %s start ========\n",
+		printk(KERN_EMERG "======== dump %s start ========\n",
 				ops->dev_name);
 		if (ops->enable) {
 			region = ops->regions;
 			for (i = 0; i < ops->reg_nums; i++, region++) {
 				val = regdump_read_region(ops, region);
-				pr_err("%-26s: 0x%lx: 0x%08lx\n",
+				printk(KERN_ERR"%-26s: 0x%lx: 0x%08lx\n",
 				region->name, ops->phy_base + region->start,
 				val);
 			}
 		}
-		pr_emerg(" ======== dump %s end ========\n",
+		printk(KERN_EMERG "======== dump %s end ========\n",
 				ops->dev_name);
 	}
 	dump_access_unlock();
@@ -153,6 +153,12 @@ int dump_reg_to_console(void)
 
 
 DEFINE_MUTEX(dev_mutex);
+static int regdump_generic_open(struct inode *inode, struct file *filp)
+{
+	filp->private_data = inode->i_private;
+	return 0;
+}
+
 static ssize_t
 dev_reg_enable_read(struct file *filp, char __user *ubuf, size_t cnt,
 		    loff_t *ppos)
@@ -188,7 +194,7 @@ dev_reg_enable_write(struct file *filp, const char __user *ubuf, size_t cnt,
 
 	buf[cnt] = 0;
 
-	ret = kstrtoul(buf, 10, &val);
+	ret = strict_strtoul(buf, 10, &val);
 	if (ret < 0)
 		return ret;
 
@@ -202,7 +208,7 @@ dev_reg_enable_write(struct file *filp, const char __user *ubuf, size_t cnt,
 }
 
 static const struct file_operations dev_enable_fops = {
-	.open = simple_open,
+	.open = regdump_generic_open,
 	.read = dev_reg_enable_read,
 	.write = dev_reg_enable_write,
 };
@@ -241,8 +247,8 @@ dev_reg_read(struct file *filp, char __user *ubuf, size_t cnt,
 {
 	struct regdump_ops *ops = filp->private_data;
 	int ret;
-	static void *buf;
-	static int buf_sz;
+	static void *buf = NULL;
+	static int buf_sz = 0;
 
 	if (!ops->enable) {
 		pr_err("Dev %s regdump not enabled!\n", ops->dev_name);
@@ -273,7 +279,7 @@ dev_reg_read(struct file *filp, char __user *ubuf, size_t cnt,
 }
 
 static const struct file_operations dev_regdump_fops = {
-	.open = simple_open,
+	.open = regdump_generic_open,
 	.read = dev_reg_read,
 };
 
@@ -417,7 +423,7 @@ regdump_all_enable(struct file *filp, const char __user *ubuf, size_t cnt,
 
 	buf[cnt] = 0;
 
-	ret = kstrtoul(buf, 10, &val);
+	ret = strict_strtoul(buf, 10, &val);
 	if (ret < 0)
 		return ret;
 
@@ -454,7 +460,7 @@ int register_regdump_ops(struct regdump_ops *ops)
 	if (!total_sz) {
 		ops->buffer = kmalloc(total_sz, GFP_KERNEL);
 		if (!ops->buffer) {
-			pr_err("REGDUMP: fail to alloc mem for %s\n",
+			printk(KERN_ERR "REGDUMP: fail to alloc mem for %s\n",
 					ops->dev_name);
 			mutex_unlock(&regdump_ops_lock);
 			return -ENOMEM;
@@ -471,13 +477,13 @@ int register_regdump_ops(struct regdump_ops *ops)
 		return -ENODEV;
 
 	if (!ops->dev_name) {
-		pr_warn("Regdump: need specify name\n");
+		pr_warning("Regdump: need specify name\n");
 		return -EINVAL;
 	}
 
 	d_dev = debugfs_create_dir(ops->dev_name, d_regdump);
 	if (!d_dev) {
-		pr_warn("Could not create debugfs directory \'%s\'",
+		pr_warning("Could not create debugfs directory \'%s\'",
 				ops->dev_name);
 		return -EINVAL;
 	}
@@ -497,7 +503,8 @@ EXPORT_SYMBOL_GPL(register_regdump_ops);
 int unregister_regdump_ops(struct regdump_ops *ops)
 {
 	mutex_lock(&regdump_ops_lock);
-	kfree(ops->buffer);
+	if (ops->buffer)
+		kfree(ops->buffer);
 
 	list_del(&ops->node);
 	mutex_unlock(&regdump_ops_lock);
@@ -509,14 +516,27 @@ EXPORT_SYMBOL_GPL(unregister_regdump_ops);
 static __init int regdump_init_debugfs(void)
 {
 	struct dentry *d_regdump;
+	struct dentry *dentry;
 
 	d_regdump = regdump_init_dentry();
-	debugfs_create_file("current_enabled_devices", 0444, d_regdump,
+	dentry = debugfs_create_file("current_enabled_devices", 0444, d_regdump,
 			(void *)&show_regdump_seq_ops, &show_regdump_fops);
-	debugfs_create_file("dump_all", 0444, d_regdump,
+	if(!dentry) {
+		pr_err("Failed to create current_enabled_devices debug file\n");
+		return -ENOMEM;
+	} 
+	dentry = debugfs_create_file("dump_all", 0444, d_regdump,
 			(void *)&dump_all_regs_seq_ops, &dump_allregs_fops);
-	debugfs_create_file("enable_all", 0644, d_regdump,
+	if(!dentry) {
+		pr_err("Failed to create dump_all debug file\n");
+		return -ENOMEM;
+	} 
+	dentry = debugfs_create_file("enable_all", 0644, d_regdump,
 			NULL, &enable_regdump_fops);
+	if(!dentry) {
+		pr_err("Failed to create enable_all debug file\n");
+		return -ENOMEM;
+	} 
 
 	return 0;
 }

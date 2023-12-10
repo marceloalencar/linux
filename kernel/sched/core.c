@@ -87,6 +87,10 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
 
+#ifdef CONFIG_SEC_DEBUG_SCHED_LOG
+#include <mach/sec_debug.h>
+#endif
+
 void start_bandwidth_timer(struct hrtimer *period_timer, ktime_t period)
 {
 	unsigned long delta;
@@ -2114,6 +2118,14 @@ unsigned long nr_running(void)
 	return sum;
 }
 
+unsigned long get_cpu_nr_running(unsigned int cpu)
+{
+	if (cpu < num_possible_cpus())
+		return cpu_rq(cpu)->nr_running;
+	else
+		return 0;
+}
+
 unsigned long nr_uninterruptible(void)
 {
 	unsigned long i, sum = 0;
@@ -2164,6 +2176,14 @@ unsigned long this_cpu_load(void)
 	return this->cpu_load[0];
 }
 
+
+#ifdef CONFIG_ZRAM_FOR_ANDROID
+unsigned long this_cpu_loadx(int i)
+{
+	struct rq *this = this_rq();
+	return this->cpu_load[i];
+}
+#endif
 
 /*
  * Global load-average calculations
@@ -3383,7 +3403,9 @@ need_resched:
 		rq = cpu_rq(cpu);
 	} else
 		raw_spin_unlock_irq(&rq->lock);
-
+#ifdef CONFIG_SEC_DEBUG_SCHED_LOG
+	sec_debug_task_log(cpu,rq->curr);
+#endif
 	post_schedule(rq);
 
 	sched_preempt_enable_no_resched();

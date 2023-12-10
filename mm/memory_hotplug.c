@@ -966,7 +966,10 @@ repeat:
 	zone->present_pages -= offlined_pages;
 	zone->zone_pgdat->node_present_pages -= offlined_pages;
 	totalram_pages -= offlined_pages;
-
+#ifdef CONFIG_HIGHMEM
+	if (is_highmem(zone))
+		totalhigh_pages -= offlined_pages;
+#endif
 	init_per_zone_wmark_min();
 
 	if (!populated_zone(zone))

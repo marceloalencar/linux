@@ -436,8 +436,12 @@ static void hci_cc_write_ssp_mode(struct hci_dev *hdev, struct sk_buff *skb)
 	BT_DBG("%s status 0x%x", hdev->name, status);
 
 	sent = hci_sent_cmd_data(hdev, HCI_OP_WRITE_SSP_MODE);
-	if (!sent)
+	if (!sent) {
+		if (hdev->sent_cmd &&
+			(!test_bit(HCI_SSP_ENABLED, &hdev->dev_flags)))
+			set_bit(HCI_SSP_ENABLED, &hdev->dev_flags);
 		return;
+	}
 
 	if (test_bit(HCI_MGMT, &hdev->dev_flags))
 		mgmt_ssp_enable_complete(hdev, *((u8 *) sent), status);
@@ -1744,6 +1748,13 @@ static inline void hci_conn_complete_evt(struct hci_dev *hdev, struct sk_buff *s
 
 	conn = hci_conn_hash_lookup_ba(hdev, ev->link_type, &ev->bdaddr);
 	if (!conn) {
+		conn = hci_conn_add(hdev, ev->link_type, 0, &ev->bdaddr);
+		if (!conn) {
+			BT_ERR("No memory for the new connection");
+			goto unlock;
+		}
+		conn->state = BT_CONNECT;
+
 		if (ev->link_type != SCO_LINK)
 			goto unlock;
 
@@ -1787,10 +1798,11 @@ static inline void hci_conn_complete_evt(struct hci_dev *hdev, struct sk_buff *s
 		}
 
 		/* Set packet type for incoming connection */
-		if (!conn->out && hdev->hci_ver < BLUETOOTH_VER_2_0) {
+		if (!conn->out && (conn->type == ACL_LINK)) {
 			struct hci_cp_change_conn_ptype cp;
 			cp.handle = ev->handle;
-			cp.pkt_type = cpu_to_le16(conn->pkt_type);
+			cp.pkt_type = cpu_to_le16(conn->pkt_type
+							& ACL_PTYPE_MASK);
 			hci_send_cmd(hdev, HCI_OP_CHANGE_CONN_PTYPE, sizeof(cp),
 				     &cp);
 		}
