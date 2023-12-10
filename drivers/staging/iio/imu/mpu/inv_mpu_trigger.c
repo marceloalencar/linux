@@ -37,9 +37,10 @@
 #include <linux/miscdevice.h>
 #include <linux/spinlock.h>
 
-#include "../../iio.h"
-#include "../../sysfs.h"
-#include "../../trigger.h"
+#include "iio.h"
+#include "sysfs.h"
+#include "trigger.h"
+
 #include "inv_mpu_iio.h"
 
 /**

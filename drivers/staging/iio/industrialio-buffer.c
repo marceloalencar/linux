@@ -14,12 +14,12 @@
  * - Alternative access techniques?
  */
 #include <linux/kernel.h>
-#include <linux/export.h>
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/cdev.h>
 #include <linux/slab.h>
 #include <linux/poll.h>
+#include <linux/module.h>
 
 #include "iio.h"
 #include "iio_core.h"
@@ -370,7 +370,7 @@ ssize_t iio_buffer_write_length(struct device *dev,
 	struct iio_dev *indio_dev = dev_get_drvdata(dev);
 	struct iio_buffer *buffer = indio_dev->buffer;
 
-	ret = kstrtoul(buf, 10, &val);
+	ret = strict_strtoul(buf, 10, &val);
 	if (ret)
 		return ret;
 
