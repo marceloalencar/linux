@@ -25,12 +25,10 @@
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/gpio.h>
+#include <linux/regulator/consumer.h>
 #include <linux/input/mt.h>
 #include <linux/pm_runtime.h>
-#include <linux/regulator/consumer.h>
 #include <linux/i2c/synaptics_dsx.h>
-#include <linux/of_gpio.h>
-#include <linux/fb.h>
 
 #include "synaptics_dsx_i2c.h"
 
@@ -71,7 +69,6 @@
 #endif
 
 static bool exp_fn_inited;
-static bool regulator_en;
 static struct mutex exp_fn_list_mutex;
 static struct list_head exp_fn_list;
 
@@ -221,7 +218,7 @@ static ssize_t synaptics_rmi4_swap_axes_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count);
 
 static struct device_attribute attrs[] = {
-	__ATTR(reset, (S_IWUSR | S_IWGRP),
+	__ATTR(reset, S_IWUGO,
 			synaptics_rmi4_show_error,
 			synaptics_rmi4_f01_reset_store),
 	__ATTR(productinfo, S_IRUGO,
@@ -233,16 +230,16 @@ static struct device_attribute attrs[] = {
 	__ATTR(flashprog, S_IRUGO,
 			synaptics_rmi4_f01_flashprog_show,
 			synaptics_rmi4_store_error),
-	__ATTR(0dbutton, (S_IRUGO | S_IWUSR | S_IWGRP),
+	__ATTR(0dbutton, (S_IRUGO | S_IWUGO),
 			synaptics_rmi4_0dbutton_show,
 			synaptics_rmi4_0dbutton_store),
-	__ATTR(flipx, (S_IRUGO | S_IWUSR | S_IWGRP),
+	__ATTR(flipx, (S_IRUGO | S_IWUGO),
 			synaptics_rmi4_flipx_show,
 			synaptics_rmi4_flipx_store),
-	__ATTR(flipy, (S_IRUGO | S_IWUSR | S_IWGRP),
+	__ATTR(flipy, (S_IRUGO | S_IWUGO),
 			synaptics_rmi4_flipy_show,
 			synaptics_rmi4_flipy_store),
-	__ATTR(swapaxes, (S_IWUSR | S_IWGRP),
+	__ATTR(swapaxes, (S_IWUGO),
 			synaptics_rmi4_show_error,
 			synaptics_rmi4_swap_axes_store),
 };
@@ -759,19 +756,6 @@ static int synaptics_rmi4_f11_abs_report(struct synaptics_rmi4_data *rmi4_data,
 			"status = 0x%02x, x = %d, y = %d, wx = %d, wy = %d\n",
 			__func__, finger, finger_status, x, y, wx, wy);
 
-			/* Calibrate x and y value */
-			x = x - rmi4_data->sensor_margin_x;
-			if (x > rmi4_data->sensor_max_x)
-				x = rmi4_data->sensor_max_x;
-			else if (x < 0)
-				x = 0;
-
-			y = y - rmi4_data->sensor_margin_y;
-			if (y > rmi4_data->sensor_max_y)
-				y = rmi4_data->sensor_max_y;
-			else if (y < 0)
-				y = 0;
-
 			input_report_key(rmi4_data->input_dev, BTN_TOUCH, 1);
 			input_report_key(rmi4_data->input_dev,
 						BTN_TOOL_FINGER, 1);
@@ -862,28 +846,28 @@ static void synaptics_rmi4_f1a_report(struct synaptics_rmi4_data *rmi4_data,
 				"%s: Button %d (code %d) ->%d\n", __func__,
 				button, f1a->button_map[button], status);
 #ifdef NO_0D_WHILE_2D
-		if (!rmi4_data->fingers_on_2d) {
+		if (rmi4_data->fingers_on_2d == false) {
 			if (status == 1)
-				before_2d_status[button] = true;
+				before_2d_status[button] = 1;
 			else {
-				if (while_2d_status[button]) {
-					while_2d_status[button] = false;
+				if (while_2d_status[button] == 1) {
+					while_2d_status[button] = 0;
 					continue;
 				} else
-					before_2d_status[button] = false;
+					before_2d_status[button] = 0;
 			}
 			input_report_key(rmi4_data->input_dev,
 					f1a->button_map[button], status);
 		} else {
-			if (before_2d_status[button]) {
-				before_2d_status[button] = false;
+			if (before_2d_status[button] == 1) {
+				before_2d_status[button] = 0;
 				input_report_key(rmi4_data->input_dev,
 					f1a->button_map[button], status);
 			} else {
 				if (status == 1)
-					while_2d_status[button] = true;
+					while_2d_status[button] = 1;
 				else
-					while_2d_status[button] = false;
+					while_2d_status[button] = 0;
 			}
 		}
 #else
@@ -990,7 +974,6 @@ static int synaptics_rmi4_irq_enable(struct synaptics_rmi4_data *rmi4_data,
 {
 	unsigned char intr_status;
 	int retval = 0;
-	unsigned long irqflags;
 
 	if (enable) {
 		/* Clear interrupts first */
@@ -999,20 +982,11 @@ static int synaptics_rmi4_irq_enable(struct synaptics_rmi4_data *rmi4_data,
 			rmi4_data->num_of_intr_regs);
 		if (retval < 0)
 			return retval;
-		spin_lock_irqsave(&rmi4_data->irq_lock, irqflags);
-		if (rmi4_data->irq_is_disable) {
-			enable_irq(rmi4_data->irq);
-			rmi4_data->irq_is_disable = 0;
-		}
-	} else {
-		spin_lock_irqsave(&rmi4_data->irq_lock, irqflags);
-		if (!rmi4_data->irq_is_disable) {
-			rmi4_data->irq_is_disable = 1;
-			disable_irq(rmi4_data->irq);
-		}
-	}
 
-	spin_unlock_irqrestore(&rmi4_data->irq_lock, irqflags);
+		enable_irq(rmi4_data->irq);
+	} else
+		disable_irq(rmi4_data->irq);
+
 	return retval;
 }
 
@@ -1056,10 +1030,7 @@ static int synaptics_rmi4_f11_init(struct synaptics_rmi4_data *rmi4_data,
 	unsigned char control[F11_STD_CTRL_LEN];
 	unsigned char intr_offset;
 	unsigned char ii;
-	unsigned char res[4];
 	int retval;
-	const struct synaptics_dsx_platform_data *platform_data =
-				rmi4_data->board;
 
 	fhandler->fn_number = fd->fn_number;
 	fhandler->num_of_data_sources = fd->intr_src_count;
@@ -1085,37 +1056,10 @@ static int synaptics_rmi4_f11_init(struct synaptics_rmi4_data *rmi4_data,
 		return retval;
 
 	/* Maximum x and y */
-	if (platform_data->sensor_max_x && platform_data->sensor_max_y) {
-		/*Set Maximum x and y */
-		if (rmi4_data->swap_axes) {
-			res[0] = platform_data->sensor_max_y & MASK_8BIT;
-			res[1] = platform_data->sensor_max_y >> 8;
-			res[2] = platform_data->sensor_max_x & MASK_8BIT;
-			res[3] = platform_data->sensor_max_x >> 8;
-		} else {
-			res[0] = platform_data->sensor_max_x & MASK_8BIT;
-			res[1] = platform_data->sensor_max_x >> 8;
-			res[2] = platform_data->sensor_max_y & MASK_8BIT;
-			res[3] = platform_data->sensor_max_y >> 8;
-		}
-
-		retval = synaptics_rmi4_i2c_write(rmi4_data,
-		fhandler->full_addr.ctrl_base + 6, res, sizeof(res));
-		if (retval < 0)
-			return retval;
-
-		rmi4_data->sensor_res_x = platform_data->sensor_res_x;
-		rmi4_data->sensor_res_y = platform_data->sensor_res_y;
-		rmi4_data->sensor_max_x = platform_data->sensor_max_x;
-		rmi4_data->sensor_max_y = platform_data->sensor_max_y;
-		rmi4_data->sensor_margin_x = platform_data->sensor_margin_x;
-		rmi4_data->sensor_margin_y = platform_data->sensor_margin_y;
-	} else {
-		rmi4_data->sensor_max_x = ((control[6] & MASK_8BIT) << 0) |
-						((control[7] & MASK_4BIT) << 8);
-		rmi4_data->sensor_max_y = ((control[8] & MASK_8BIT) << 0) |
-						((control[9] & MASK_4BIT) << 8);
-	}
+	rmi4_data->sensor_max_x = ((control[6] & MASK_8BIT) << 0) |
+					((control[7] & MASK_4BIT) << 8);
+	rmi4_data->sensor_max_y = ((control[8] & MASK_8BIT) << 0) |
+					((control[9] & MASK_4BIT) << 8);
 	dev_dbg(&rmi4_data->i2c_client->dev,
 			"%s: Function %02x max x = %d max y = %d\n", __func__,
 			fhandler->fn_number,
@@ -1363,7 +1307,6 @@ static int synaptics_rmi4_query_device(struct synaptics_rmi4_data *rmi4_data)
 	unsigned short pdt_entry_addr;
 	unsigned short intr_addr;
 	int retval;
-	int crc_count = 0;
 
 	rmi = &(rmi4_data->rmi4_mod_info);
 
@@ -1402,8 +1345,6 @@ static int synaptics_rmi4_query_device(struct synaptics_rmi4_data *rmi4_data)
 						rmi_fd.data_base_addr;
 				rmi4_data->f01_cmd_base_addr =
 						rmi_fd.cmd_base_addr;
-crc_in_process:
-				crc_count++;
 				retval =
 				synaptics_rmi4_query_device_info(rmi4_data);
 				if (retval < 0)
@@ -1415,16 +1356,9 @@ crc_in_process:
 				if (retval < 0)
 					return retval;
 
-				/*
-				 * Code $06 signal that the firmware is in
-				 * process of testing either the configuration
-				 * area or the firmware area
-				 */
-				if (status.status_code == 0x6 && crc_count < 10)
-						goto crc_in_process;
-
 				if (status.flash_prog == 1) {
-					pr_notice("%s: In flash prog mode, status = 0x%02x\n", __func__,
+					pr_notice("%s: In flash prog mode, "\
+						"status = 0x%02x\n", __func__,
 						status.status_code);
 					goto flash_prog_mode;
 				}
@@ -1540,7 +1474,7 @@ flash_prog_mode:
 
 static int synaptics_rmi4_reset_device(struct synaptics_rmi4_data *rmi4_data)
 {
-	struct synaptics_rmi4_fn *fhandler, *tmp;
+	struct synaptics_rmi4_fn *fhandler;
 	struct synaptics_rmi4_device_info *rmi;
 	unsigned char command = 0x01;
 	int retval;
@@ -1559,12 +1493,11 @@ static int synaptics_rmi4_reset_device(struct synaptics_rmi4_data *rmi4_data)
 	msleep(100);
 
 	if (!list_empty(&rmi->support_fn_list)) {
-		list_for_each_entry_safe(fhandler, tmp, &rmi->support_fn_list, link) {
+		list_for_each_entry(fhandler, &rmi->support_fn_list, link) {
 			if (fhandler->fn_number == SYNAPTICS_RMI4_F1A)
 				synaptics_rmi4_f1a_kfree(fhandler);
 			else
 				kfree(fhandler->data);
-			list_del(&fhandler->link);
 			kfree(fhandler);
 		}
 	}
@@ -1575,9 +1508,6 @@ static int synaptics_rmi4_reset_device(struct synaptics_rmi4_data *rmi4_data)
 			"%s: Failed to query device\n", __func__);
 		return retval;
 	}
-
-	if (rmi4_data->swap_axes)
-		synaptics_rmi4_swap_axis(rmi4_data);
 
 	return 0;
 }
@@ -1604,11 +1534,11 @@ static void synaptics_rmi4_detection_work(struct work_struct *work)
 		list_for_each_entry_safe(exp_fhandler, next_list_entry,
 					&exp_fn_list, link) {
 			if ((exp_fhandler->func_init != NULL) &&
-					(!exp_fhandler->inserted)) {
+					(exp_fhandler->inserted == false)) {
 				exp_fhandler->func_init(rmi4_data);
 				exp_fhandler->inserted = true;
 			} else if ((exp_fhandler->func_init == NULL) &&
-					(exp_fhandler->inserted)) {
+					(exp_fhandler->inserted == true)) {
 				exp_fhandler->func_remove(rmi4_data);
 				list_del(&exp_fhandler->link);
 				kfree(exp_fhandler);
@@ -1643,14 +1573,15 @@ void synaptics_rmi4_new_function(enum exp_fn fn_type, bool insert,
 	if (!exp_fn_inited) {
 		mutex_init(&exp_fn_list_mutex);
 		INIT_LIST_HEAD(&exp_fn_list);
-		exp_fn_inited = true;
+		exp_fn_inited = 1;
 	}
 
 	mutex_lock(&exp_fn_list_mutex);
 	if (insert) {
 		exp_fhandler = kzalloc(sizeof(*exp_fhandler), GFP_KERNEL);
 		if (!exp_fhandler) {
-			pr_err("%s: Failed to alloc mem for expansion function\n", __func__);
+			pr_err("%s: Failed to alloc mem for expansion "\
+					"function\n", __func__);
 			goto exit;
 		}
 		exp_fhandler->fn_type = fn_type;
@@ -1679,204 +1610,18 @@ exit:
 }
 EXPORT_SYMBOL(synaptics_rmi4_new_function);
 
-#define VIRT_KEYS(x...)  __stringify(x)
-static char panel_type[20] = "720p_45";
-static ssize_t virtual_keys_show(struct kobject *kobj,
-				struct kobj_attribute *attr, char *buf)
-{
-	unsigned int x1, x2, x3, y;
-	unsigned int xres, yres;
-
-	xres = registered_fb[0]->var.xres;
-	yres = registered_fb[0]->var.yres;
-
-	x1 = 3 * xres / 16;
-	x2 = xres / 2;
-	x3 = 13 * xres / 16;
-	y = 146 * yres / 139;
-
-	if (!strcmp(panel_type , "720p_45"))
-		y += 4 * yres / 139;
-
-	return sprintf(buf,
-		VIRT_KEYS(EV_KEY) ":" VIRT_KEYS(KEY_BACK)
-		":%d:%d:100:60" ":"
-		VIRT_KEYS(EV_KEY) ":" VIRT_KEYS(KEY_HOMEPAGE)
-		":%d:%d:100:60" ":"
-		VIRT_KEYS(EV_KEY) ":" VIRT_KEYS(KEY_MENU)
-		":%d:%d:100:60\n",
-		x1, y, x2, y, x3, y);
-}
-
-static struct kobj_attribute virtual_keys_attr = {
-	.attr = {
-		.name = "virtualkeys.synaptics_dsx_i2c",
-		.mode = S_IRUGO,
-	},
-	.show = &virtual_keys_show,
-};
-
-static struct attribute *props_attrs[] = {
-	&virtual_keys_attr.attr,
-	NULL
-};
-
-static struct attribute_group props_attr_group = {
-	.attrs = props_attrs,
-};
-
-static int synaptics_set_virtual_key(struct input_dev *input_dev)
-{
-	struct kobject *props_kobj;
-	int ret = 0;
-
-	props_kobj = kobject_create_and_add("board_properties", NULL);
-	if (props_kobj)
-		ret = sysfs_create_group(props_kobj, &props_attr_group);
-	if (!props_kobj || ret)
-		dev_err(&input_dev->dev, "failed to create board_properties\n");
-
-	return 0;
-}
-static char button_maps[] = {
-	KEY_RESERVED,
-};
-
-static struct synaptics_dsx_cap_button_map dsx_cap_button_map = {
-	.nbuttons = 0,
-	.map = button_maps,
-};
-
-static int synaptics_rmi4_set_button_map(
-		struct synaptics_dsx_platform_data *pd,
-					struct device_node *np)
-{
-	uint32_t num_of_buttons = 0;
-	char *button_map_ptr = NULL;
-
-	if (of_property_read_u32(np, "synaptics,num_button",
-					&num_of_buttons))
-		goto no_button_map;
-
-	button_map_ptr = kzalloc(num_of_buttons * sizeof(char), GFP_KERNEL);
-
-	if (of_property_read_u8_array(np, "synaptics,button_maps",
-					button_map_ptr, num_of_buttons))
-		goto button_maps_err;
-
-	pd->cap_button_map->nbuttons = num_of_buttons;
-	pd->cap_button_map->map = button_map_ptr;
-
-	pr_debug("button_map_ptr = %p num_of_buttons= %d",
-			button_map_ptr, num_of_buttons);
-
-	return 0;
-
-no_button_map:
-	pr_debug("no buttons map defined in dts\n");
-	return 0;
-
-button_maps_err:
-	pr_err("dts mismatch in %s and %d\n",
-		"synaptics,num_button", num_of_buttons);
-	kfree(button_map_ptr);
-	return -EINVAL;
-}
-
-static int synaptics_rmi4_probe_dt(struct i2c_client *client)
-{
-	struct synaptics_dsx_platform_data *platform_data;
-	struct device_node *np = client->dev.of_node;
-
-	platform_data = kzalloc(sizeof(*platform_data), GFP_KERNEL);
-	if (platform_data == NULL) {
-		dev_err(&client->dev, "Alloc GFP_KERNEL memory failed.");
-		return -ENOMEM;
-	}
-
-	/*
-	 * Firstly, configure the initial button map layout.
-	 * In case the platform DTS defines a button map the initial
-	 * layout will be overridden by synaptics_rmi4_probe_dt.
-	 */
-	platform_data->cap_button_map = &dsx_cap_button_map;
-	synaptics_rmi4_set_button_map(platform_data, np);
-
-	client->dev.platform_data = platform_data;
-
-	platform_data->irq_gpio =
-			 of_get_named_gpio(np, "synaptics,irq-gpios", 0);
-	if (platform_data->irq_gpio < 0) {
-		dev_err(&client->dev, "of_get_named_gpio irq faild\n");
-		return -EINVAL;
-	}
-	platform_data->reset_gpio =
-			 of_get_named_gpio(np, "synaptics,reset-gpios", 0);
-	if (platform_data->reset_gpio < 0) {
-		dev_err(&client->dev, "of_get_named_gpio reset faild\n");
-		return -EINVAL;
-	}
-
-	if (of_property_read_u32(np, "synaptics,irq-flags",
-			 &platform_data->irq_flags)) {
-		dev_err(&client->dev, "failed to get synaptics,irq-flags property\n");
-		return -EINVAL;
-	}
-
-	if (of_property_read_u32(np, "synaptics,sensor_res_x",
-			 &platform_data->sensor_res_x)) {
-		dev_err(&client->dev, "failed to get synaptics,sensor_res_x property\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "synaptics,sensor_res_y",
-			 &platform_data->sensor_res_y)) {
-		dev_err(&client->dev, "failed to get synaptics,sensor_res_y property\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "synaptics,sensor_max_x",
-			 &platform_data->sensor_max_x)) {
-		dev_err(&client->dev, "failed to get synaptics,sensor_max_x property\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "synaptics,sensor_max_y",
-			 &platform_data->sensor_max_y)) {
-		dev_err(&client->dev, "failed to get synaptics,sensor_max_y property\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "synaptics,sensor_margin_x",
-			 &platform_data->sensor_margin_x)) {
-		dev_err(&client->dev, "failed to get synaptics,sensor_margin_x property\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "synaptics,sensor_margin_y",
-			 &platform_data->sensor_margin_y)) {
-		dev_err(&client->dev, "failed to get synaptics,sensor_margin_y property\n");
-		return -EINVAL;
-	}
-
-
-	platform_data->swap_axes = of_property_read_bool(np,
-						"synaptics,swap_axes");
-	platform_data->x_flip = of_property_read_bool(np,
-						"synaptics,x_flip");
-	platform_data->y_flip = of_property_read_bool(np,
-						"synaptics,y_flip");
-
-
-	return 0;
-}
-
-static int synaptics_rmi4_probe(struct i2c_client *client,
+static int __devinit synaptics_rmi4_probe(struct i2c_client *client,
 					const struct i2c_device_id *dev_id)
 {
-	struct synaptics_dsx_platform_data *platform_data;
+	const struct synaptics_dsx_platform_data *platform_data =
+			client->dev.platform_data;
 	struct synaptics_rmi4_f1a_handle *f1a;
 	struct synaptics_rmi4_fn *fhandler;
 	struct synaptics_rmi4_data *rmi4_data;
 	struct synaptics_rmi4_device_info *rmi;
 	unsigned char attr_count;
 	unsigned char ii;
-	int retval = 0;
+	int retval;
 
 	if (!i2c_check_functionality(client->adapter,
 				I2C_FUNC_SMBUS_BYTE_DATA)) {
@@ -1885,27 +1630,11 @@ static int synaptics_rmi4_probe(struct i2c_client *client,
 		return -EIO;
 	}
 
-#ifdef CONFIG_OF
-	retval = synaptics_rmi4_probe_dt(client);
-	if (retval == -ENOMEM) {
-		dev_err(&client->dev,
-		"%s: Failed to alloc mem for dsx_platform_data\n", __func__);
-		return retval;
-	} else if (retval == -EINVAL) {
-		kfree(client->dev.platform_data);
-		dev_err(&client->dev,
-			"%s: Probe device tree data failed\n", __func__);
-		return retval;
-	}
-
-	platform_data = client->dev.platform_data;
-#else
-	platform_data = client->dev.platform_data;
 	if (!platform_data) {
 		dev_err(&client->dev, "%s: No platform data found\n", __func__);
 		return -EINVAL;
 	}
-#endif
+
 	rmi4_data = kzalloc(sizeof(*rmi4_data) * 2, GFP_KERNEL);
 	if (!rmi4_data) {
 		dev_err(&client->dev,
@@ -1923,6 +1652,17 @@ static int synaptics_rmi4_probe(struct i2c_client *client,
 		goto err_input_device;
 	}
 
+	if (platform_data->regulator_en) {
+		rmi4_data->regulator = regulator_get(&client->dev, "vdd");
+		if (IS_ERR(rmi4_data->regulator)) {
+			dev_err(&client->dev,
+				"%s: Failed to get regulator\n", __func__);
+			retval = PTR_ERR(rmi4_data->regulator);
+			goto err_regulator;
+		}
+		regulator_enable(rmi4_data->regulator);
+	}
+
 	rmi4_data->i2c_client = client;
 	rmi4_data->current_page = MASK_8BIT;
 	rmi4_data->board = platform_data;
@@ -1934,40 +1674,16 @@ static int synaptics_rmi4_probe(struct i2c_client *client,
 	rmi4_data->reset_device = synaptics_rmi4_reset_device;
 	rmi4_data->flip_x = rmi4_data->board->x_flip;
 	rmi4_data->flip_y = rmi4_data->board->y_flip;
-	rmi4_data->swap_axes = rmi4_data->board->swap_axes;
+	rmi4_data->swap_axes = false;
 
 	init_waitqueue_head(&rmi4_data->wait);
 	mutex_init(&(rmi4_data->rmi4_io_ctrl_mutex));
-	spin_lock_init(&rmi4_data->irq_lock);
 
-#ifdef CONFIG_OF
-	rmi4_data->avdd = regulator_get(&client->dev, "avdd");
-#else
-	rmi4_data->avdd = regulator_get(NULL, platform_data->avdd_name);
-#endif
-
-	if (IS_ERR(rmi4_data->avdd)) {
-		dev_err(&client->dev, "synaptics touch avdd power supply get failed\n");
-		goto err_input_device;
-	}
-	regulator_set_voltage(rmi4_data->avdd, 2800000, 2800000);
-	if (!regulator_en) {
-		if (regulator_enable(rmi4_data->avdd)) {
-			dev_err(&client->dev, "synaptics touch regulator enable failed\n");
-			goto err_regulator_enable;
-		}
-		regulator_en = true;
-	}
 	retval = synaptics_rmi4_query_device(rmi4_data);
 	if (retval < 0) {
 		dev_err(&client->dev,
 			"%s: Failed to query device\n", __func__);
 		goto err_query_device;
-	} else {
-		if (platform_data->sensor_res_x == 720)
-			strcpy(panel_type, "720p_45");
-		else if (platform_data->sensor_res_x == 1080)
-			strcpy(panel_type, "1080p_50");
 	}
 
 	if (rmi4_data->swap_axes)
@@ -1995,15 +1711,15 @@ static int synaptics_rmi4_probe(struct i2c_client *client,
 #endif
 
 	input_set_abs_params(rmi4_data->input_dev, ABS_X, 0,
-					rmi4_data->sensor_res_x, 0, 0);
+					rmi4_data->sensor_max_x, 0, 0);
 	input_set_abs_params(rmi4_data->input_dev, ABS_Y, 0,
-					rmi4_data->sensor_res_y, 0, 0);
+					rmi4_data->sensor_max_y, 0, 0);
 	input_set_abs_params(rmi4_data->input_dev, ABS_PRESSURE, 0,
 					255, 0, 0);
 	input_set_abs_params(rmi4_data->input_dev, ABS_MT_POSITION_X, 0,
-					rmi4_data->sensor_res_x, 0, 0);
+					rmi4_data->sensor_max_x, 0, 0);
 	input_set_abs_params(rmi4_data->input_dev, ABS_MT_POSITION_Y, 0,
-					rmi4_data->sensor_res_y, 0, 0);
+					rmi4_data->sensor_max_y, 0, 0);
 	input_set_abs_params(rmi4_data->input_dev, ABS_MT_PRESSURE, 0,
 					255, 0, 0);
 #ifdef REPORT_2D_W
@@ -2048,7 +1764,7 @@ static int synaptics_rmi4_probe(struct i2c_client *client,
 	if (!exp_fn_inited) {
 		mutex_init(&exp_fn_list_mutex);
 		INIT_LIST_HEAD(&exp_fn_list);
-		exp_fn_inited = true;
+		exp_fn_inited = 1;
 	}
 
 	rmi4_data->det_workqueue =
@@ -2056,8 +1772,6 @@ static int synaptics_rmi4_probe(struct i2c_client *client,
 	INIT_DELAYED_WORK(&rmi4_data->det_work, synaptics_rmi4_detection_work);
 	queue_delayed_work(rmi4_data->det_workqueue, &rmi4_data->det_work,
 				msecs_to_jiffies(EXP_FN_DET_INTERVAL));
-
-	synaptics_set_virtual_key(rmi4_data->input_dev);
 
 	if (platform_data->gpio_config) {
 		retval = platform_data->gpio_config(platform_data->irq_gpio,
@@ -2107,6 +1821,11 @@ err_gpio:
 
 err_register_input:
 err_query_device:
+	if (platform_data->regulator_en) {
+		regulator_disable(rmi4_data->regulator);
+		regulator_put(rmi4_data->regulator);
+	}
+
 	if (!list_empty(&rmi->support_fn_list)) {
 		list_for_each_entry(fhandler, &rmi->support_fn_list, link) {
 			if (fhandler->fn_number == SYNAPTICS_RMI4_F1A)
@@ -2117,31 +1836,23 @@ err_query_device:
 		}
 	}
 
+err_regulator:
 	input_free_device(rmi4_data->input_dev);
 	rmi4_data->input_dev = NULL;
-	if (regulator_en) {
-		if (regulator_disable(rmi4_data->avdd))
-			dev_err(&client->dev,
-				"synaptics touch regulator disable failed\n");
-		else
-			regulator_en = false;
-	}
-err_regulator_enable:
-	regulator_put(rmi4_data->avdd);
+
 err_input_device:
-#ifdef CONFIG_OF
-	kfree(rmi4_data->board);
-#endif
 	kfree(rmi4_data);
 
 	return retval;
 }
 
-static int synaptics_rmi4_remove(struct i2c_client *client)
+static int __devexit synaptics_rmi4_remove(struct i2c_client *client)
 {
 	struct synaptics_rmi4_fn *fhandler;
 	struct synaptics_rmi4_data *rmi4_data = i2c_get_clientdata(client);
 	struct synaptics_rmi4_device_info *rmi;
+	const struct synaptics_dsx_platform_data *platform_data =
+			rmi4_data->board;
 	unsigned char attr_count;
 
 #ifdef CONFIG_PM_RUNTIME
@@ -2164,14 +1875,10 @@ static int synaptics_rmi4_remove(struct i2c_client *client)
 
 	input_unregister_device(rmi4_data->input_dev);
 
-	if (regulator_en) {
-		if (regulator_disable(rmi4_data->avdd))
-			dev_err(&client->dev,
-				"synaptics touch regulator disable failed\n");
-		else
-			regulator_en = false;
+	if (platform_data->regulator_en) {
+		regulator_disable(rmi4_data->regulator);
+		regulator_put(rmi4_data->regulator);
 	}
-	regulator_put(rmi4_data->avdd);
 
 	if (!list_empty(&rmi->support_fn_list)) {
 		list_for_each_entry(fhandler, &rmi->support_fn_list, link) {
@@ -2184,12 +1891,6 @@ static int synaptics_rmi4_remove(struct i2c_client *client)
 	}
 	input_free_device(rmi4_data->input_dev);
 
-#ifdef CONFIG_OF
-	/* if DTS defined a button map layout */
-	if (rmi4_data->board->cap_button_map->nbuttons > 0)
-		kfree(rmi4_data->board->cap_button_map->map);
-	kfree(rmi4_data->board);
-#endif
 	kfree(rmi4_data);
 
 	return 0;
@@ -2263,6 +1964,8 @@ static void synaptics_rmi4_sensor_wake(struct synaptics_rmi4_data *rmi4_data)
 static int synaptics_rmi4_suspend(struct device *dev)
 {
 	struct synaptics_rmi4_data *rmi4_data = dev_get_drvdata(dev);
+	const struct synaptics_dsx_platform_data *platform_data =
+				rmi4_data->board;
 
 	if (!rmi4_data->sensor_sleep) {
 		rmi4_data->touch_stopped = true;
@@ -2271,12 +1974,8 @@ static int synaptics_rmi4_suspend(struct device *dev)
 		synaptics_rmi4_sensor_sleep(rmi4_data);
 	}
 
-	if (regulator_en) {
-		if (regulator_disable(rmi4_data->avdd))
-			dev_err(dev, "synaptics touch regulator disable failed\n");
-		else
-			regulator_en = false;
-	}
+	if (platform_data->regulator_en)
+		regulator_disable(rmi4_data->regulator);
 
 	return 0;
 }
@@ -2284,24 +1983,12 @@ static int synaptics_rmi4_suspend(struct device *dev)
 static int synaptics_rmi4_resume(struct device *dev)
 {
 	struct synaptics_rmi4_data *rmi4_data = dev_get_drvdata(dev);
-	int retval;
+	const struct synaptics_dsx_platform_data *platform_data =
+				rmi4_data->board;
 
-	if (!regulator_en) {
-		if (regulator_enable(rmi4_data->avdd))
-			dev_err(dev, "synaptics touch regulator enable failed\n");
-		else
-			regulator_en = true;
-	}
+	if (platform_data->regulator_en)
+		regulator_enable(rmi4_data->regulator);
 
-	/*
-	 * Power off touch is not recommended by Synaptics.
-	 * If it's power off when suspend, should reset device to
-	 * avoid it's in unknown state when resume.
-	 */
-	retval = synaptics_rmi4_reset_device(rmi4_data);
-	if (retval < 0)
-		dev_err(dev, "%s: Failed to issue reset command, error = %d\n",
-				__func__, retval);
 	synaptics_rmi4_sensor_wake(rmi4_data);
 	rmi4_data->touch_stopped = false;
 	synaptics_rmi4_irq_enable(rmi4_data, true);
@@ -2319,11 +2006,6 @@ static const struct i2c_device_id synaptics_rmi4_id_table[] = {
 	{},
 };
 
-static struct of_device_id synaptics_rmi4_dt_ids[] = {
-	{ .compatible = "synaptics,s3202-touch", },
-	{}
-}
-;
 static struct i2c_driver synaptics_rmi4_driver = {
 	.driver = {
 		.name = DRIVER_NAME,
@@ -2331,7 +2013,6 @@ static struct i2c_driver synaptics_rmi4_driver = {
 #ifdef CONFIG_PM_RUNTIME
 		.pm = &synaptics_rmi4_dev_pmops,
 #endif
-		.of_match_table = of_match_ptr(synaptics_rmi4_dt_ids),
 	},
 	.probe = synaptics_rmi4_probe,
 	.remove = synaptics_rmi4_remove,
@@ -2348,7 +2029,7 @@ static void __exit synaptics_rmi4_exit(void)
 	i2c_del_driver(&synaptics_rmi4_driver);
 }
 
-late_initcall(synaptics_rmi4_init);
+module_init(synaptics_rmi4_init);
 module_exit(synaptics_rmi4_exit);
 
 MODULE_AUTHOR("Synaptics, Inc.");

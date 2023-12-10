@@ -21,7 +21,9 @@
 #define _SYNAPTICS_DSX_RMI4_H_
 
 #include <linux/version.h>
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(3, 7, 0))
 #define KERNEL_ABOVE_3_7
+#endif
 
 #define SYNAPTICS_DS4			(1 << 0)
 #define SYNAPTICS_DS5			(1 << 1)
@@ -188,12 +190,11 @@ struct synaptics_rmi4_device_info {
  * @irq_enable: pointer to irq enable function
  */
 struct synaptics_rmi4_data {
-	spinlock_t irq_lock;
 	struct i2c_client *i2c_client;
 	struct input_dev *input_dev;
 	const struct synaptics_dsx_platform_data *board;
 	struct synaptics_rmi4_device_info rmi4_mod_info;
-	struct regulator *avdd;
+	struct regulator *regulator;
 	struct mutex rmi4_io_ctrl_mutex;
 	struct delayed_work det_work;
 	struct workqueue_struct *det_workqueue;
@@ -209,13 +210,8 @@ struct synaptics_rmi4_data {
 	unsigned short f01_ctrl_base_addr;
 	unsigned short f01_data_base_addr;
 	int irq;
-	int irq_is_disable;
-	int sensor_res_x;
-	int sensor_res_y;
 	int sensor_max_x;
 	int sensor_max_y;
-	int sensor_margin_x;
-	int sensor_margin_y;
 	bool touch_stopped;
 	bool fingers_on_2d;
 	bool sensor_sleep;

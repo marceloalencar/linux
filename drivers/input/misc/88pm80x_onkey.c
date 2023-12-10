@@ -26,10 +26,21 @@
 #include <linux/regmap.h>
 #include <linux/slab.h>
 
+#ifdef CONFIG_FAKE_SYSTEMOFF
+#include <linux/power/fake-sysoff.h>
+#define LONGPRESS_INTERVAL (3 * HZ)
+static void pm8xxx_longpress_report(struct work_struct *ignored);
+static DECLARE_DELAYED_WORK(presscheck_work, pm8xxx_longpress_report);
+static atomic_t longpress_work_state;
+static struct wakeup_source suspend_longkey_lock;
+static struct pm80x_onkey_info *pm8xxx_info;
+#endif
+
 #define PM800_LONG_ONKEY_EN		(1 << 0)
 #define PM800_LONG_KEY_DELAY		(8)	/* 1 .. 16 seconds */
 #define PM800_LONKEY_PRESS_TIME		((PM800_LONG_KEY_DELAY-1) << 4)
 #define PM800_LONKEY_PRESS_TIME_MASK	(0xF0)
+#define PM800_LONKEY_RESET		(1 << 3)
 #define PM800_SW_PDOWN			(1 << 5)
 
 struct pm80x_onkey_info {
@@ -39,6 +50,18 @@ struct pm80x_onkey_info {
 	int irq;
 };
 
+#ifdef CONFIG_FAKE_SYSTEMOFF
+void pm8xxx_longpress_report(struct work_struct *ignored)
+{
+	atomic_set(&longpress_work_state, 0);
+	input_report_key(pm8xxx_info->idev, KEY_POWER, 1);
+	input_report_key(pm8xxx_info->idev, KEY_POWER, 0);
+	input_sync(pm8xxx_info->idev);
+}
+#endif
+
+extern struct class *sec_class;
+static int is_power_key_pressed;
 /* 88PM80x gives us an interrupt when ONKEY is held */
 static irqreturn_t pm80x_onkey_handler(int irq, void *data)
 {
@@ -46,22 +69,71 @@ static irqreturn_t pm80x_onkey_handler(int irq, void *data)
 	int ret = 0;
 	unsigned int val;
 
+	/* reset the LONGKEY reset time */
+	regmap_update_bits(info->map, PM800_WAKEUP1,
+			   PM800_LONKEY_RESET, PM800_LONKEY_RESET);
 	ret = regmap_read(info->map, PM800_STATUS_1, &val);
 	if (ret < 0) {
 		dev_err(info->idev->dev.parent, "failed to read status: %d\n", ret);
 		return IRQ_NONE;
 	}
 	val &= PM800_ONKEY_STS1;
-
+#ifdef CONFIG_FAKE_SYSTEMOFF
+	if (fake_sysoff_block_onkey())
+		goto out;
+	if (fake_sysoff_status_query()) {
+		if (val) { /*down key*/
+			if (!atomic_cmpxchg(&longpress_work_state, 0, 1)) {
+				schedule_delayed_work(&presscheck_work,
+						LONGPRESS_INTERVAL);
+				/* Think about following case: onkey down/up->
+				 * kernel will awake 5s ->after 4s->
+				 * user long down on key -> after 1s, suspend
+				 * -> have no chance for 3s timeout*/
+				__pm_wakeup_event(&suspend_longkey_lock,
+				jiffies_to_msecs(LONGPRESS_INTERVAL + HZ));
+			}
+		} else { /*up key*/
+			if (atomic_cmpxchg(&longpress_work_state, 1, 0)) {
+				/* short press */
+				cancel_delayed_work_sync(&presscheck_work);
+			}
+		}
+	} else {
+#endif
+#if !defined(CONFIG_SAMSUNG_PRODUCT_SHIP)
+	printk("power key val =%d\n",val);
+#endif
 	input_report_key(info->idev, KEY_POWER, val);
 	input_sync(info->idev);
-
+#ifdef CONFIG_FAKE_SYSTEMOFF
+	}
+out:
+#endif
+	is_power_key_pressed = val;		// AT+KEYSHORT cmd
 	return IRQ_HANDLED;
 }
 
 static SIMPLE_DEV_PM_OPS(pm80x_onkey_pm_ops, pm80x_dev_suspend,
 			 pm80x_dev_resume);
+// AT + KEYSHORT cmd
+static ssize_t keys_read(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	int count;
 
+//	printk("is_key_pressed = %d . is_power_key_pressed = %d\n",is_key_pressed,is_power_key_pressed);
+	if(is_power_key_pressed !=0 ) 
+	{	
+		count = sprintf(buf,"%s\n","PRESS");
+	}
+	else
+	{
+		count = sprintf(buf,"%s\n","RELEASE");
+	}
+
+       return count;
+}
+static DEVICE_ATTR(sec_power_key_pressed, S_IRUGO, keys_read, NULL);
 static int __devinit pm80x_onkey_probe(struct platform_device *pdev)
 {
 
@@ -121,6 +193,9 @@ static int __devinit pm80x_onkey_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, info);
 
 	/* Enable long onkey detection */
+	regmap_update_bits(info->map, PM800_RTC_MISC4, 0xC0,
+			   0xC0);
+	/* Enable long onkey detection */
 	regmap_update_bits(info->map, PM800_RTC_MISC4, PM800_LONG_ONKEY_EN,
 			   PM800_LONG_ONKEY_EN);
 	/* Set 8-second interval */
@@ -129,6 +204,21 @@ static int __devinit pm80x_onkey_probe(struct platform_device *pdev)
 			   PM800_LONKEY_PRESS_TIME);
 
 	device_init_wakeup(&pdev->dev, 1);
+#ifdef CONFIG_FAKE_SYSTEMOFF
+	pm8xxx_info = info;
+	atomic_set(&longpress_work_state, 0);
+	wakeup_source_init(&suspend_longkey_lock, "longkey_suspend");
+#endif
+#if 1
+	{struct device *dev_t;
+	
+	dev_t = device_create(sec_class, NULL, 0, "%s", "sec_power_key");
+	
+	if(device_create_file(dev_t, &dev_attr_sec_power_key_pressed) < 0)
+		 printk("Failed to create device file(%s)!\n", dev_attr_sec_power_key_pressed.attr.name);
+	}
+#endif
+
 	return 0;
 
 out_irq:
@@ -148,6 +238,9 @@ static int __devexit pm80x_onkey_remove(struct platform_device *pdev)
 	pm80x_free_irq(info->pm80x, info->irq, info);
 	input_unregister_device(info->idev);
 	kfree(info);
+#ifdef CONFIG_FAKE_SYSTEMOFF
+	wakeup_source_trash(&suspend_longkey_lock);
+#endif
 	return 0;
 }
 
