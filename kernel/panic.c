@@ -107,7 +107,7 @@ void panic(const char *fmt, ...)
 		dump_stack();
 #endif
 
-	/*
+        /*
 	 * If we have crashed and we have a crash kernel loaded let it handle
 	 * everything else.
 	 * Do we want to call this before we try to display a message?
