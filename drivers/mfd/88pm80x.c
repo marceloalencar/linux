@@ -24,14 +24,16 @@
  * pm800 and pm805. would remove it after HW chip fixes the issue.
  */
 static struct pm80x_chip *g_pm80x_chip;
-
+#ifdef CONFIG_MFD_88PM822
+extern struct i2c_client *pm822_client;
+#endif
 const struct regmap_config pm80x_regmap_config = {
 	.reg_bits = 8,
 	.val_bits = 8,
 };
 EXPORT_SYMBOL_GPL(pm80x_regmap_config);
 
-int __devinit pm80x_init(struct i2c_client *client,
+int pm80x_init(struct i2c_client *client,
 				 const struct i2c_device_id *id)
 {
 	struct pm80x_chip *chip;
@@ -48,14 +50,12 @@ int __devinit pm80x_init(struct i2c_client *client,
 		ret = PTR_ERR(map);
 		dev_err(&client->dev, "Failed to allocate register map: %d\n",
 			ret);
-		goto err_regmap_init;
+		return ret;
 	}
 
 	chip->id = id->driver_data;
-	if (chip->id < CHIP_PM800 || chip->id > CHIP_PM805) {
-		ret = -EINVAL;
-		goto err_chip_id;
-	}
+	if (chip->id < CHIP_PM800 || chip->id > CHIP_PM805)
+		return -EINVAL;
 
 	chip->client = client;
 	chip->regmap = map;
@@ -80,21 +80,15 @@ int __devinit pm80x_init(struct i2c_client *client,
 		chip->companion = g_pm80x_chip->client;
 		g_pm80x_chip->companion = chip->client;
 	}
-
+#ifdef CONFIG_MFD_88PM822
+	chip->companion = pm822_client;
+#endif
 	return 0;
-
-err_chip_id:
-	regmap_exit(map);
-err_regmap_init:
-	devm_kfree(&client->dev, chip);
-	return ret;
 }
 EXPORT_SYMBOL_GPL(pm80x_init);
 
-int __devexit pm80x_deinit(struct i2c_client *client)
+int pm80x_deinit(void)
 {
-	struct pm80x_chip *chip = i2c_get_clientdata(client);
-
 	/*
 	 * workaround: clear the dependency between pm800 and pm805.
 	 * would remove it after HW chip fixes the issue.
@@ -104,22 +98,169 @@ int __devexit pm80x_deinit(struct i2c_client *client)
 	else
 		g_pm80x_chip = NULL;
 
-	regmap_exit(chip->regmap);
-	devm_kfree(&client->dev, chip);
-
 	return 0;
 }
 EXPORT_SYMBOL_GPL(pm80x_deinit);
+
+static inline struct pm80x_chip *get_pm800_chip(void)
+{
+	if (!g_pm80x_chip) {
+		pr_err("%s: g_pm80x_chip is NOT available!\n", __FILE__);
+		return NULL;
+	}
+	if (g_pm80x_chip->id == CHIP_PM800)
+		return g_pm80x_chip;
+	else if (g_pm80x_chip->companion != NULL)
+		return i2c_get_clientdata(g_pm80x_chip->companion);
+	else
+		return NULL;
+}
+
+int pm800_extern_read(int page, int reg)
+{
+	int ret;
+	unsigned int val;
+	struct pm80x_chip *chip = get_pm800_chip();
+	if (!chip) {
+		pr_err("%s: chip is NULL\n", __func__);
+		return -EINVAL;
+	}
+	switch (page) {
+	case PM80X_BASE_PAGE:
+		ret = regmap_read(chip->regmap, reg, &val);
+		break;
+	case PM80X_POWER_PAGE:
+		ret = regmap_read(chip->subchip->regmap_power,
+				  reg, &val);
+		break;
+	case PM80X_GPADC_PAGE:
+		ret = regmap_read(chip->subchip->regmap_gpadc,
+				  reg, &val);
+		break;
+	default:
+		ret = -1;
+		break;
+	}
+
+	if (ret < 0) {
+		pr_err("fail to read reg 0x%x\n", reg);
+		return ret;
+	}
+
+	return val;
+}
+EXPORT_SYMBOL(pm800_extern_read);
+
+int pm800_extern_write(int page, int reg, unsigned char val)
+{
+	int ret;
+	struct pm80x_chip *chip = get_pm800_chip();
+	if (!chip) {
+		pr_err("%s: chip is NULL\n", __func__);
+		return -EINVAL;
+	}
+	switch (page) {
+	case PM80X_BASE_PAGE:
+		ret = regmap_write(chip->regmap, reg, val);
+		break;
+	case PM80X_POWER_PAGE:
+		ret = regmap_write(chip->subchip->regmap_power,
+				  reg, val);
+		break;
+	case PM80X_GPADC_PAGE:
+		ret = regmap_write(chip->subchip->regmap_gpadc,
+				  reg, val);
+		break;
+	default:
+		ret = -1;
+		break;
+	}
+	return ret;
+}
+EXPORT_SYMBOL(pm800_extern_write);
+
+int pm800_extern_setbits(int page, int reg,
+			 unsigned char mask, unsigned char val)
+{
+	int ret;
+	struct pm80x_chip *chip = get_pm800_chip();
+	if (!chip) {
+		pr_err("%s: chip is NULL\n", __func__);
+		return -EINVAL;
+	}
+	switch (page) {
+	case PM80X_BASE_PAGE:
+		ret = regmap_update_bits(chip->regmap, reg, mask, val);
+		break;
+	case PM80X_POWER_PAGE:
+		ret = regmap_update_bits(chip->subchip->regmap_power,
+					 reg, mask, val);
+		break;
+	case PM80X_GPADC_PAGE:
+		ret = regmap_update_bits(chip->subchip->regmap_gpadc,
+					 reg, mask, val);
+		break;
+	default:
+		ret = -1;
+		break;
+	}
+	return ret;
+}
+EXPORT_SYMBOL(pm800_extern_setbits);
+
+extern int pm80x_read_temperature(int *tbat)
+{	
+      unsigned char buf[2];
+	int sum = 0, ret = -1;
+	*tbat=0;
+	struct pm80x_chip *chip = get_pm800_chip(); 	 
+	ret =regmap_bulk_read(chip->subchip->regmap_gpadc, PM800_GPADC1_MEAS1, buf,2);
+	if (ret >= 0)
+	{
+	sum = ((buf[0] & 0xFF) << 4) | (buf[1] & 0x0F);
+	sum = ((sum & 0xFFF) * 1400) >> 12;
+	 *tbat = sum;
+	 }
+	 return ret;
+}
+EXPORT_SYMBOL(pm80x_read_temperature);
+
+extern int pm80x_read_gpadc(int *tbat, unsigned int channel)
+{
+	unsigned char buf[2];
+	int sum = 0, ret = -1;
+	*tbat=0;
+	struct pm80x_chip *chip = get_pm800_chip();
+	ret =regmap_bulk_read(chip->subchip->regmap_gpadc, channel, buf,2);
+	if (ret >= 0)
+	{
+		sum = ((buf[0] & 0xFF) << 4) | (buf[1] & 0x0F);
+		sum = ((sum & 0xFFF) * 1400) >> 12;
+		*tbat = sum;
+	}
+	return ret;
+}
+
+EXPORT_SYMBOL(pm80x_read_gpadc);
 
 #ifdef CONFIG_PM_SLEEP
 static int pm80x_suspend(struct device *dev)
 {
 	struct i2c_client *client = container_of(dev, struct i2c_client, dev);
 	struct pm80x_chip *chip = i2c_get_clientdata(client);
+	int i, tmp;
 
-	if (chip && chip->wu_flag)
-		if (device_may_wakeup(chip->dev))
+	if (chip) {
+		tmp = chip->wu_flag;
+		if (tmp && device_may_wakeup(chip->dev)) {
 			enable_irq_wake(chip->irq);
+
+			for (i = 0; i < 32; i++) {
+				if (tmp & (1 << i))
+					enable_irq_wake(chip->irq_base + i);
+			}
+		}
+	}
 
 	return 0;
 }
@@ -128,11 +269,19 @@ static int pm80x_resume(struct device *dev)
 {
 	struct i2c_client *client = container_of(dev, struct i2c_client, dev);
 	struct pm80x_chip *chip = i2c_get_clientdata(client);
+	int i, tmp;
 
-	if (chip && chip->wu_flag)
-		if (device_may_wakeup(chip->dev))
+	if (chip) {
+		tmp = chip->wu_flag;
+		if (tmp && device_may_wakeup(chip->dev)) {
 			disable_irq_wake(chip->irq);
 
+			for (i = 0; i < 32; i++) {
+				if (tmp & (1 << i))
+					disable_irq_wake(chip->irq_base + i);
+			}
+		}
+	}
 	return 0;
 }
 #endif

@@ -26,6 +26,12 @@
 #include <linux/mfd/core.h>
 #include <linux/mfd/88pm80x.h>
 #include <linux/rtc.h>
+#include <linux/reboot.h>
+
+#if defined(CONFIG_RTC_CHN_ALARM_BOOT)
+#include <linux/reboot.h>
+#include <linux/workqueue.h>
+#endif
 
 #define PM800_RTC_COUNTER1		(0xD1)
 #define PM800_RTC_COUNTER2		(0xD2)
@@ -46,6 +52,9 @@
 
 #define PM800_POWER_DOWN_LOG1	(0xE5)
 #define PM800_POWER_DOWN_LOG2	(0xE6)
+#define PM800_CHG_WAKEUP	(1 << 1)
+
+static int is_usb;
 
 struct pm80x_rtc_info {
 	struct pm80x_chip *chip;
@@ -56,7 +65,17 @@ struct pm80x_rtc_info {
 
 	int irq;
 	int vrtc;
+	int (*sync) (unsigned int ticks);
 };
+
+#if defined(CONFIG_RTC_CHN_ALARM_BOOT) && defined(CONFIG_SPA)
+extern int spa_lpm_charging_mode_get(void);
+struct work_struct reboot_work;
+static void pm80x_rtc_reboot_work(struct work_struct *work)
+{
+	kernel_restart("alarm");
+}
+#endif
 
 static irqreturn_t rtc_update_handler(int irq, void *data)
 {
@@ -67,6 +86,12 @@ static irqreturn_t rtc_update_handler(int irq, void *data)
 	regmap_update_bits(info->map, PM800_RTC_CONTROL, mask | PM800_ALARM1_EN,
 			   mask);
 	rtc_update_irq(info->rtc_dev, 1, RTC_AF);
+
+#if defined(CONFIG_RTC_CHN_ALARM_BOOT) && defined(CONFIG_SPA)
+	if(spa_lpm_charging_mode_get())
+		schedule_work(&reboot_work);
+#endif
+
 	return IRQ_HANDLED;
 }
 
@@ -116,7 +141,8 @@ static int pm80x_rtc_read_time(struct device *dev, struct rtc_time *tm)
 	unsigned char buf[4];
 	unsigned long ticks, data;
 	long base;
-	regmap_raw_read(info->map, PM800_RTC_EXPIRE2_1, buf, 4);
+
+	regmap_raw_read(info->map, PM800_USER_DATA2, buf, 4);
 	base = (buf[3] << 24) | (buf[2] << 16) | (buf[1] << 8) | buf[0];
 	dev_dbg(info->dev, "%x-%x-%x-%x\n", buf[0], buf[1], buf[2], buf[3]);
 
@@ -154,7 +180,10 @@ static int pm80x_rtc_set_time(struct device *dev, struct rtc_time *tm)
 	buf[1] = (base >> 8) & 0xFF;
 	buf[2] = (base >> 16) & 0xFF;
 	buf[3] = (base >> 24) & 0xFF;
-	regmap_raw_write(info->map, PM800_RTC_EXPIRE2_1, buf, 4);
+	regmap_raw_write(info->map, PM800_USER_DATA2, buf, 4);
+
+	if (info->sync)
+		info->sync(ticks);
 
 	return 0;
 }
@@ -165,8 +194,9 @@ static int pm80x_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 	unsigned char buf[4];
 	unsigned long ticks, base, data;
 	int ret;
+	unsigned int val;
 
-	regmap_raw_read(info->map, PM800_RTC_EXPIRE2_1, buf, 4);
+	regmap_raw_read(info->map, PM800_USER_DATA2, buf, 4);
 	base = (buf[3] << 24) | (buf[2] << 16) | (buf[1] << 8) | buf[0];
 	dev_dbg(info->dev, "%x-%x-%x-%x\n", buf[0], buf[1], buf[2], buf[3]);
 
@@ -177,9 +207,14 @@ static int pm80x_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 		base, data, ticks);
 
 	rtc_time_to_tm(ticks, &alrm->time);
-	regmap_read(info->map, PM800_RTC_CONTROL, &ret);
-	alrm->enabled = (ret & PM800_ALARM1_EN) ? 1 : 0;
-	alrm->pending = (ret & (PM800_ALARM | PM800_ALARM_WAKEUP)) ? 1 : 0;
+	ret = regmap_read(info->map, PM800_RTC_CONTROL, &val);
+	if (ret < 0) {
+		dev_err(info->dev, "Failed to rtc ctrl: %d\n", ret);
+		return ret;
+	}
+
+	alrm->enabled = (val & PM800_ALARM1_EN) ? 1 : 0;
+	alrm->pending = (val & (PM800_ALARM | PM800_ALARM_WAKEUP)) ? 1 : 0;
 	return 0;
 }
 
@@ -193,7 +228,7 @@ static int pm80x_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 
 	regmap_update_bits(info->map, PM800_RTC_CONTROL, PM800_ALARM1_EN, 0);
 
-	regmap_raw_read(info->map, PM800_RTC_EXPIRE2_1, buf, 4);
+	regmap_raw_read(info->map, PM800_USER_DATA2, buf, 4);
 	base = (buf[3] << 24) | (buf[2] << 16) | (buf[1] << 8) | buf[0];
 	dev_dbg(info->dev, "%x-%x-%x-%x\n", buf[0], buf[1], buf[2], buf[3]);
 
@@ -258,7 +293,9 @@ static int __devinit pm80x_rtc_probe(struct platform_device *pdev)
 	struct pm80x_rtc_info *info;
 	struct rtc_time tm;
 	unsigned long ticks = 0;
-	int irq, ret;
+	int irq, ret, power_log;
+	unsigned long now_ticks = 0, default_ticks = 0;
+	struct rtc_time default_time; 
 
 	pdata = pdev->dev.platform_data;
 	if (pdata == NULL)
@@ -292,6 +329,32 @@ static int __devinit pm80x_rtc_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to read initial time.\n");
 		goto out;
 	}
+
+#if 1
+	rtc_tm_to_time(&tm, &now_ticks);
+	default_time.tm_year = 100;
+	default_time.tm_mon = 11;
+	default_time.tm_mday = 31;
+	default_time.tm_hour = 0;
+	default_time.tm_min = 0;
+	default_time.tm_sec = 0;
+	rtc_tm_to_time(&default_time, &default_ticks);
+	
+	if((tm.tm_year < 70) || (tm.tm_year > 138) || (now_ticks <= default_ticks)) {
+		printk("%s now : %ld default : %ld\n", __func__, now_ticks, default_ticks);
+		tm.tm_year = 112;
+		tm.tm_mon = 0;
+		tm.tm_mday = 1;
+		tm.tm_hour = 0;
+		tm.tm_min = 0;
+		tm.tm_sec = 0;
+		ret = pm80x_rtc_set_time(&pdev->dev,&tm);
+		if (ret < 0) {
+			dev_err(&pdev->dev, "Failed to set initial time.\n");
+			goto out;
+		}
+	}
+#else	
 	if ((tm.tm_year < 70) || (tm.tm_year > 138)) {
 		tm.tm_year = 70;
 		tm.tm_mon = 0;
@@ -305,7 +368,13 @@ static int __devinit pm80x_rtc_probe(struct platform_device *pdev)
 			goto out;
 		}
 	}
+#endif
+
 	rtc_tm_to_time(&tm, &ticks);
+	if (pdata && pdata->sync) {
+		pdata->sync(ticks);
+		info->sync = pdata->sync;
+	}
 
 	info->rtc_dev = rtc_device_register("88pm80x-rtc", &pdev->dev,
 					    &pm80x_rtc_ops, THIS_MODULE);
@@ -328,17 +397,32 @@ static int __devinit pm80x_rtc_probe(struct platform_device *pdev)
 			info->rtc_dev->dev.platform_data = &pdata->rtc_wakeup;
 	}
 
+#if defined(CONFIG_RTC_CHN_ALARM_BOOT) && defined(CONFIG_SPA)
+	if(spa_lpm_charging_mode_get())
+	{
+		INIT_WORK(&reboot_work, pm80x_rtc_reboot_work);
+	}
+#endif
 	ret = pm80x_request_irq(chip, info->irq, rtc_update_handler,
 				IRQF_ONESHOT, "rtc", info);
 	if (ret < 0) {
 		dev_err(chip->dev, "Failed to request IRQ: #%d: %d\n",
 			info->irq, ret);
-		goto out;
+		goto out_rtc;
 	}
+
+	ret = regmap_read(info->map, PM800_POWER_UP_LOG, &power_log);
+	if (ret < 0) {
+		dev_err(info->dev, "Failed to power up log: %d\n", ret);
+		goto out_rtc;
+	}
+	is_usb = power_log & PM800_CHG_WAKEUP;
 
 	device_init_wakeup(&pdev->dev, 1);
 
 	return 0;
+out_rtc:
+	pm80x_free_irq(chip, info->irq, info);
 out:
 	devm_kfree(&pdev->dev, info);
 	return ret;

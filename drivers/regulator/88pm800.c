@@ -3,7 +3,6 @@
  *
  * Copyright (C) 2012 Marvell International Ltd.
  * Joseph(Yossi) Hanin <yhanin@marvell.com>
- * Yi Zhang <yizhang@marvell.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -14,13 +13,17 @@
 #include <linux/init.h>
 #include <linux/err.h>
 #include <linux/regmap.h>
+#include <linux/gpio.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
 #include <linux/mfd/88pm80x.h>
 #include <linux/delay.h>
 #include <linux/io.h>
-#include <linux/of.h>
-#include <linux/regulator/of_regulator.h>
+
+#ifdef CONFIG_DEBUG_FS
+#include <linux/debugfs.h>
+#include <plat/debugfs.h>	/* for "pxa" directory */
+#endif
 
 /* LDO1 with DVC[0..3] */
 #define PM800_LDO1_VOUT		(0x08) /* VOUT1 */
@@ -52,6 +55,13 @@
 #define PM800_BUCK1_3		(0x3F)
 #define PM800_BUCK2		(0x40)
 #define PM800_BUCK3		(0x41)
+#define PM800_BUCK3_DOUBLE	(1 << 6)
+
+/* below 4 addresses are fake, only used in new dvc */
+#define PM800_BUCK1_AP_ACTIVE	(0x3C)
+#define PM800_BUCK1_AP_LPM	(0x3C)
+#define PM800_BUCK1_APSUB_IDLE	(0x3C)
+#define PM800_BUCK1_APSUB_SLEEP	(0x3C)
 
 #define PM800_BUCK_ENA		(0x50)
 #define PM800_LDO_ENA1_1	(0x51)
@@ -66,16 +76,38 @@
 #define PM800_BUCK3_MISC1	(0x7E)
 #define PM800_BUCK4_MISC1	(0x81)
 #define PM800_BUCK5_MISC1	(0x84)
+/*
+ * Convert voltage value to reg value for BUCK1
+ */
+#define BUCK1_VOL2REG(vol)						\
+	(((vol) > 1587500)						\
+	 ? ((((vol)-1600000)/50000) + 0x50)		\
+	 : (((vol)-600000)/12500))
 
 struct pm800_regulator_info {
 	struct regulator_desc desc;
 	struct pm80x_chip *chip;
 	struct regmap *map;
 	struct regulator_dev *regulator;
+	struct pm80x_dvc_pdata *dvc;
 
 	unsigned int *vol_table;
 	unsigned int *vol_suspend;
-	int max_ua;
+
+	int vol_reg;
+	int vol_shift;
+	int vol_nbits;
+	int update_reg;
+	int update_bit;
+	int enable_reg;
+	int enable_bit;
+	spinlock_t gpio_lock;
+	int dvc_val;
+	int buck1_set_index;
+#ifdef CONFIG_DEBUG_FS
+	struct dentry *debugfs;
+#endif
+	int max_uA;
 };
 
 static const unsigned int BUCK1_table[] = {
@@ -266,66 +298,393 @@ static const unsigned int LDO19_table[] = {
 	1700000, 1800000, 1900000, 2500000, 2800000, 2900000, 3100000, 3300000,
 };
 
-static const unsigned int BUCK_DVC_SET[] = {
+static const unsigned int BUCK1_DVC_SET[] = {
 	195, 390, 780, 1560, 3120, 6250, 12500, 25000,
 };
+
+/* below 4 tables are fake table, only used in new dvc
+ * the voltage is logical value, not real value. and the
+ * smallest logical value is LEVEL0(int value is 1), and
+ * as the unit is uv, so smallest uV is 1000, others are x1000
+ */
+static const unsigned int BUCK1_AP_ACTIVE_table[] = {
+	1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
+};
+
+static const unsigned int BUCK1_AP_LPM_table[] = {
+	1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
+};
+
+static const unsigned int BUCK1_APSUB_IDLE_table[] = {
+	1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
+};
+
+static const unsigned int BUCK1_APSUB_SLEEP_table[] = {
+	1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
+};
+
+/*
+ * Caculate how long dvc voltage change need
+ */
+static inline int buck1_delay(int index, unsigned vol1, unsigned vol2)
+{
+	int res;
+	if ((vol2 > 1600000) && (vol1 > 1600000))
+		res = ((vol2 - vol1) / BUCK1_DVC_SET[index] / 4);
+	else if ((vol2 > 1600000) && (vol1 <= 1600000))
+		res = (vol2 - 1600000) / BUCK1_DVC_SET[index] / 4 +
+		      (1600000 - vol1) / BUCK1_DVC_SET[index];
+	else
+		res = (vol2 - vol1) / BUCK1_DVC_SET[index];
+	return res;
+}
+
+#ifdef CONFIG_DEBUG_FS
+static int buck1_dvc_open(struct inode *inode, struct file *file)
+{
+	file->private_data = inode->i_private;
+	return 0;
+}
+
+static ssize_t buck1_dvc_read(struct file *file, char __user *user_buf,
+			    size_t count, loff_t *ppos)
+{
+	struct pm800_regulator_info *info;
+	int ret;
+	char str[16];
+	unsigned int val = 0;
+
+	info = file->private_data;
+	if (info->dvc && info->dvc->gpio_dvc)
+		val = info->dvc->vol_val[0];
+	else if (info->dvc && info->dvc->reg_dvc) {
+		val = __raw_readl(info->dvc->read_reg);
+		val = (val >> 1) && 0x7;
+		regmap_read(info->map, PM800_BUCK1 + val, &val);
+		val = (val * 125 + 6000) * 100;
+	}
+
+	ret = snprintf(str, sizeof(str) - 1, "%d\n", val);
+
+	return simple_read_from_buffer(user_buf, count, ppos, str, ret);
+}
+
+#define MAX	1400000
+#define MIN	600000
+static ssize_t buck1_dvc_write(struct file *file, const char __user *user_buf,
+			    size_t count, loff_t *ppos)
+{
+	struct pm800_regulator_info *info;
+	unsigned int exp_vol;
+	int ret;
+	info = file->private_data;
+
+	ret = kstrtou32_from_user(user_buf, count, 10, &exp_vol);
+	if (ret < 0)
+		return ret;
+	/*
+	 * check the input whether it's out of range when
+	 * DVC function is enabled;
+	 * no need to check when DVC is disabled
+	 */
+	if (info->dvc != NULL) {
+		if ((exp_vol > MAX) || (exp_vol < MIN)) {
+			pr_err("input out of range!\n");
+			return -1;
+		}
+		if (info->dvc->gpio_dvc != 0) {
+
+			gpio_set_value(info->dvc->dvc1, 0);
+			gpio_set_value(info->dvc->dvc2, 0);
+			/*
+			* there is a corner case here:
+			* after using this debugfs to set voltage,
+			* then vol_val[0] may be bigger than the other
+			* values, calling set_voltage may has a
+			* middle status
+			*/
+			info->dvc->vol_val[0] = exp_vol;
+		} else if (info->dvc->reg_dvc != 0) {
+			ret = __raw_readl(info->dvc->write_reg);
+			ret &= ~(0x7 << 4); /* Switch to level 0 */
+			ret |= 1 << 7;
+			__raw_writel(ret, info->dvc->write_reg);
+		}
+	}
+	/*
+	 * when DVC function is disabled,
+	 * the dvc is [00], set by u-boot
+	 */
+	regmap_update_bits(info->map, PM800_BUCK1, 0x7f,
+				   BUCK1_VOL2REG(exp_vol));
+
+	return count;
+}
+
+static const struct file_operations buck1_dvc_ops = {
+	.owner		= THIS_MODULE,
+	.open		= buck1_dvc_open,
+	.read		= buck1_dvc_read,
+	.write		= buck1_dvc_write,
+};
+
+static inline int pm800_buck1_debugfs_init(struct pm800_regulator_info *info)
+{
+	struct dentry *dump_vol;
+	if (pxa == NULL) {
+		pr_err("debugfs parent dir doesn't exist!\n");
+		return -ENOENT;
+	}
+
+	dump_vol = debugfs_create_file("vcc_main", S_IRUGO | S_IFREG,
+			    pxa, (void *)info, &buck1_dvc_ops);
+	if (dump_vol == NULL) {
+		debugfs_remove(dump_vol);
+		pr_err("create vcc_main debugfs error!\n");
+		return -ENOENT;
+	}
+	return 0;
+}
+
+static void pm800_buck1_debugfs_remove(struct pm800_regulator_info *info)
+{
+	if (info->debugfs)
+		debugfs_remove_recursive(info->debugfs);
+}
+#endif
 
 static int pm800_list_voltage(struct regulator_dev *rdev, unsigned index)
 {
 	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
 	int ret = -EINVAL;
 
-	if (info->vol_table && (index < rdev->desc->n_voltages))
+	if (info->vol_table && (index < info->desc.n_voltages))
 		ret = info->vol_table[index];
 
 	return ret;
 }
 
-static int choose_voltage(struct regulator_dev *rdev, int min_uv, int max_uv)
+static int choose_voltage(struct regulator_dev *rdev, int min_uV, int max_uV)
 {
 	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
 	int i, ret = -ENOENT;
 
 	if (info->vol_table) {
-		for (i = 0; i < rdev->desc->n_voltages; i++) {
+		for (i = 0; i < info->desc.n_voltages; i++) {
 			if (!info->vol_table[i])
 				break;
-			if ((min_uv <= info->vol_table[i])
-			    && (max_uv >= info->vol_table[i])) {
-				ret = info->vol_table[i];
+			if ((min_uV <= info->vol_table[i])
+			    && (max_uV >= info->vol_table[i])) {
+				ret = i;
 				break;
 			}
 		}
 	}
 	if (ret < 0)
-		dev_err(&rdev->dev, "invalid voltage (%d %d)uV\n",
-			min_uv, max_uv);
+		dev_err(info->chip->dev,
+			"invalid voltage range (%d %d) uV\n", min_uV, max_uV);
 
 	return ret;
 }
 
 static int pm800_set_voltage(struct regulator_dev *rdev,
-			     int min_uv, int max_uv, unsigned *sel)
+			     int min_uV, int max_uV, unsigned *selector)
 {
-	*sel = choose_voltage(rdev, min_uv, max_uv);
-	if (*sel < 0)
+	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
+	uint8_t mask;
+	int ret, i, cur_dvc1, cur_dvc2, cur_vol, exp_vol, vol1, vol2;
+	unsigned long flags;
+	unsigned int value;
+
+	if (min_uV > max_uV) {
+		dev_err(info->chip->dev,
+			"invalid voltage range (%d, %d) uV\n", min_uV, max_uV);
 		return -EINVAL;
-	return regulator_set_voltage_sel_regmap(rdev, *sel);
+	}
+	if ((info->dvc != NULL)
+	    && (info->dvc->gpio_dvc != 0)
+	    && (info->desc.id == PM800_ID_BUCK1)) {
+		cur_vol = info->dvc->vol_val[info->dvc_val];
+		exp_vol = min_uV;
+		vol1 = (cur_vol > exp_vol) ? exp_vol : cur_vol;
+		vol2 = (cur_vol > exp_vol) ? cur_vol : exp_vol;
+		for (i = 0; i < 4; i++) {
+			/* Get current dvc pin value */
+			if (exp_vol == info->dvc->vol_val[i]) {
+				spin_lock_irqsave(&info->gpio_lock, flags);
+				/* 10 -> 01 case */
+				if ((info->dvc_val == 0x2) && (i == 0x1)) {
+					gpio_set_value(info->dvc->dvc1,
+							      1);
+					gpio_set_value(info->dvc->dvc2,
+							      0);
+				} else if ((info->dvc_val == 0x1)
+					   && (i == 0x2)) {
+					/* 01 -> 10 case */
+					gpio_set_value(info->dvc->dvc2,
+							      1);
+					gpio_set_value(info->dvc->dvc1,
+							      0);
+				} else {
+					/* Get the unchanged value */
+					gpio_set_value(info->dvc->dvc2,
+							      i >> 1);
+					gpio_set_value(info->dvc->dvc1,
+							      i % 2);
+				}
+				spin_unlock_irqrestore(&info->gpio_lock, flags);
+				/*
+				 * gpio sync: 4 periods of 3Mhz,
+				 * 8us: test by oscilloscope
+				 * +4us redundancy
+				 */
+				udelay(buck1_delay(info->buck1_set_index,
+						   vol1, vol2) + 12);
+				dev_dbg(info->chip->dev, "dvc pins: %d\n",
+					info->dvc_val);
+				break;
+			}
+		}
+		if (i != 4) {	/* Have found in the table */
+			dev_dbg(info->chip->dev, "new vol: %d i: %d\n",
+				exp_vol, i);
+			cur_dvc1 = !!gpio_get_value(info->dvc->dvc1);
+			cur_dvc2 = !!gpio_get_value(info->dvc->dvc2);
+			/* Cache dvc value */
+			info->dvc_val = (cur_dvc2 << 1) | cur_dvc1;
+			return 0;
+		}
+		/* Not found in the table */
+		info->dvc_val = 0;
+		cur_vol = info->dvc->vol_val[0];
+		info->dvc->vol_val[0] = exp_vol;
+		regmap_update_bits(info->map, PM800_BUCK1, 0x7f,
+				   BUCK1_VOL2REG(exp_vol));
+
+		spin_lock_irqsave(&info->gpio_lock, flags);
+		gpio_set_value(info->dvc->dvc2, 0);
+		gpio_set_value(info->dvc->dvc1, 0);
+		spin_unlock_irqrestore(&info->gpio_lock, flags);
+
+		/* exp_vol is sure to smaller than cur_vol */
+		vol1 = (cur_vol > exp_vol) ? exp_vol : cur_vol;
+		vol2 = (cur_vol > exp_vol) ? cur_vol : exp_vol;
+		/*
+		 * gpio sync: 4 periods of 3Mhz,
+		 * 8us: test by oscilloscope
+		 * +4us redundancy
+		 */
+		udelay(buck1_delay(info->buck1_set_index,
+				   vol1, vol2) + 12);
+		dev_dbg(info->chip->dev, "new vol: %d\n", exp_vol);
+
+		return 0;
+	}
+	if ((info->dvc != NULL) && (info->dvc->reg_dvc)
+	    && (info->desc.id >= PM800_ID_BUCK1_AP_ACTIVE)
+	    && (info->desc.id <= PM800_ID_BUCK1_APSUB_SLEEP)) {
+		info->dvc->set_dvc(info->desc.id, min_uV / 1000);
+		return 0;
+	}
+
+	ret = choose_voltage(rdev, min_uV, max_uV);
+	if (ret < 0)
+		return -EINVAL;
+	*selector = ret;
+	value = (ret << info->vol_shift);
+	mask = ((1 << info->vol_nbits) - 1) << info->vol_shift;
+	if ((info->dvc != NULL)
+	    && (info->dvc->gpio_dvc | info->dvc->reg_dvc)) {
+		/* BUCK4 and LDO1 */
+		if (info->desc.id == PM800_ID_BUCK4) {
+			regmap_update_bits(info->map, info->vol_reg + 1, mask,
+					   value);
+			regmap_update_bits(info->map, info->vol_reg + 2, mask,
+					   value);
+			regmap_update_bits(info->map, info->vol_reg + 3, mask,
+					   value);
+		}
+
+		if (info->desc.id == PM800_ID_LDO1) {
+			regmap_update_bits(info->map, info->vol_reg + 1, 0xff,
+					   (value << 4) | value);
+			regmap_update_bits(info->map, info->vol_reg + 2, mask,
+					   value);
+		}
+	}
+
+	return regmap_update_bits(info->map, info->vol_reg, mask, value);
+}
+
+static int pm800_get_voltage(struct regulator_dev *rdev)
+{
+	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
+	uint8_t val, mask;
+	int ret, dvc1, dvc2, dvc;
+	unsigned int value;
+
+	ret = regmap_read(info->map, info->vol_reg, &value);
+	if (ret < 0)
+		return ret;
+	if ((info->dvc != NULL)
+	    && (info->dvc->gpio_dvc != 0)
+	    && (info->desc.id == PM800_ID_BUCK1)) {
+		dvc1 = !!gpio_get_value(info->dvc->dvc1);
+		dvc2 = !!gpio_get_value(info->dvc->dvc2);
+		dvc = (dvc2 << 1) | dvc1;
+		ret = regmap_read(info->map, (info->vol_reg + dvc), &value);
+		if (ret < 0)
+			return ret;
+	}
+
+	mask = ((1 << info->vol_nbits) - 1) << info->vol_shift;
+	val = (value & mask) >> info->vol_shift;
+
+	return pm800_list_voltage(rdev, val);
+}
+
+static int pm800_enable(struct regulator_dev *rdev)
+{
+	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
+
+	return regmap_update_bits(info->map, info->enable_reg,
+				  1 << info->enable_bit, 1 << info->enable_bit);
+}
+
+static int pm800_disable(struct regulator_dev *rdev)
+{
+	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
+
+	return regmap_update_bits(info->map, info->enable_reg,
+				  1 << info->enable_bit, 0);
+}
+
+static int pm800_is_enabled(struct regulator_dev *rdev)
+{
+	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
+	int ret;
+	unsigned int val;
+
+	ret = regmap_read(info->map, info->enable_reg, &val);
+	if (ret < 0)
+		return ret;
+
+	return !!(val & (1 << info->enable_bit));
 }
 
 static int pm800_get_current_limit(struct regulator_dev *rdev)
 {
 	struct pm800_regulator_info *info = rdev_get_drvdata(rdev);
-	return info->max_ua;
+	return info->max_uA;
 }
 
 static struct regulator_ops pm800_regulator_ops = {
 	.set_voltage = pm800_set_voltage,
-	.get_voltage = regulator_get_voltage_sel_regmap,
+	.get_voltage = pm800_get_voltage,
 	.list_voltage = pm800_list_voltage,
-	.enable = regulator_enable_regmap,
-	.disable = regulator_disable_regmap,
-	.is_enabled = regulator_is_enabled_regmap,
+	.enable = pm800_enable,
+	.disable = pm800_disable,
+	.is_enabled = pm800_is_enabled,
 	.get_current_limit = pm800_get_current_limit,
 };
 
@@ -336,7 +695,7 @@ static struct regulator_ops pm800_regulator_ops = {
  * ebit - the bit number in the enable register.
  * amax - the current
  */
-#define PM800_DVC(vreg, ureg, ubit, ereg, ebit, amax)			\
+#define PM800_DVC(vreg, nbits, ureg, ubit, ereg, ebit, amax)	\
 {									\
 	.desc	= {							\
 		.name	= #vreg,					\
@@ -344,13 +703,16 @@ static struct regulator_ops pm800_regulator_ops = {
 		.type	= REGULATOR_VOLTAGE,				\
 		.id	= PM800_ID_##vreg,				\
 		.owner	= THIS_MODULE,					\
-		.n_voltages = ARRAY_SIZE(vreg##_table),			\
-		.vsel_reg	= PM800_##vreg,				\
-		.vsel_mask =	0x7f,					\
-		.enable_reg	= PM800_##ereg,				\
-		.enable_mask	= 1 << (ebit),				\
+		.n_voltages = ARRAY_SIZE(vreg##_table),	\
 	},								\
-	.max_ua		= (amax),					\
+	.vol_reg	= PM800_##vreg,				\
+	.vol_shift	= (0),						\
+	.vol_nbits	= (nbits),					\
+	.update_reg	= PM800_##ureg,				\
+	.update_bit	= (ubit),					\
+	.enable_reg	= PM800_##ereg,				\
+	.enable_bit	= (ebit),					\
+	.max_uA		= (amax),						\
 	.vol_table	= (unsigned int *)&vreg##_table,		\
 	.vol_suspend	= (unsigned int *)&vreg##_table,		\
 }
@@ -362,7 +724,7 @@ static struct regulator_ops pm800_regulator_ops = {
  * ebit - the bit number in the enable register.
  * amax - the current
  */
-#define PM800_LDO(_id, vreg, ereg, ebit, amax)	\
+#define PM800_LDO(_id, vreg, shift, nbits, ereg, ebit, amax)	\
 {									\
 	.desc	= {							\
 		.name	= "LDO" #_id,					\
@@ -370,13 +732,14 @@ static struct regulator_ops pm800_regulator_ops = {
 		.type	= REGULATOR_VOLTAGE,				\
 		.id	= PM800_ID_LDO##_id,				\
 		.owner	= THIS_MODULE,					\
-		.n_voltages = ARRAY_SIZE(LDO##_id##_table),		\
-		.vsel_reg	= PM800_##vreg##_VOUT,			\
-		.vsel_mask = 0x1f,					\
-		.enable_reg	= PM800_##ereg,				\
-		.enable_mask	= 1 << (ebit),				\
+		.n_voltages = ARRAY_SIZE(LDO##_id##_table),	\
 	},								\
-	.max_ua		= (amax),					\
+	.vol_reg	= PM800_##vreg##_VOUT,				\
+	.vol_shift	= (shift),					\
+	.vol_nbits	= (nbits),					\
+	.enable_reg	= PM800_##ereg,				\
+	.enable_bit	= (ebit),					\
+	.max_uA		= (amax),						\
 	.vol_table	= (unsigned int *)&LDO##_id##_table,		\
 	.vol_suspend	= (unsigned int *)&LDO##_id##_table,		\
 }
@@ -385,75 +748,49 @@ static struct regulator_ops pm800_regulator_ops = {
  * it might be we need to remove this filed from the MACRO
  */
 static struct pm800_regulator_info pm800_regulator_info[] = {
-	PM800_DVC(BUCK1, BUCK_ENA, 0, BUCK_ENA, 0, 3000000),
-	PM800_DVC(BUCK2, BUCK_ENA, 1, BUCK_ENA, 1, 1200000),
-	PM800_DVC(BUCK3, BUCK_ENA, 2, BUCK_ENA, 2, 1200000),
-	PM800_DVC(BUCK4, BUCK_ENA, 3, BUCK_ENA, 3, 1200000),
-	PM800_DVC(BUCK5, BUCK_ENA, 4, BUCK_ENA, 4, 1200000),
+	PM800_DVC(BUCK1, 7, BUCK_ENA, 0, BUCK_ENA, 0, 3000000),
+	PM800_DVC(BUCK2, 7, BUCK_ENA, 1, BUCK_ENA, 1, 1200000),
+	PM800_DVC(BUCK3, 7, BUCK_ENA, 2, BUCK_ENA, 2, 1200000),
+	PM800_DVC(BUCK4, 7, BUCK_ENA, 3, BUCK_ENA, 3, 1200000),
+	PM800_DVC(BUCK5, 7, BUCK_ENA, 4, BUCK_ENA, 4, 1200000),
 
-	PM800_LDO(1,	LDO1,	LDO_ENA1_1, 0, 200000),
-	PM800_LDO(2,	LDO2,	LDO_ENA1_1, 1, 10000),
-	PM800_LDO(3,	LDO3,	LDO_ENA1_1, 2, 300000),
-	PM800_LDO(4,	LDO4,	LDO_ENA1_1, 3, 300000),
-	PM800_LDO(5,	LDO5,	LDO_ENA1_1, 4, 300000),
-	PM800_LDO(6,	LDO6,	LDO_ENA1_1, 5, 300000),
-	PM800_LDO(7,	LDO7,	LDO_ENA1_1, 6, 300000),
-	PM800_LDO(8,	LDO8,	LDO_ENA1_1, 7, 300000),
-	PM800_LDO(9,	LDO9,	LDO_ENA1_2, 0, 300000),
-	PM800_LDO(10,	LDO10,	LDO_ENA1_2, 1, 300000),
-	PM800_LDO(11,	LDO11,	LDO_ENA1_2, 2, 300000),
-	PM800_LDO(12,	LDO12,	LDO_ENA1_2, 3, 300000),
-	PM800_LDO(13,	LDO13,	LDO_ENA1_2, 4, 300000),
-	PM800_LDO(14,	LDO14,	LDO_ENA1_2, 5, 300000),
-	PM800_LDO(15,	LDO15,	LDO_ENA1_2, 6, 300000),
-	PM800_LDO(16,	LDO16,	LDO_ENA1_2, 7, 300000),
-	PM800_LDO(17,	LDO17,	LDO_ENA1_3, 0, 300000),
-	PM800_LDO(18,	LDO18,	LDO_ENA1_3, 1, 200000),
-	PM800_LDO(19,	LDO19,	LDO_ENA1_3, 2, 200000),
+	PM800_LDO(1,	LDO1,	0, 4,	LDO_ENA1_1, 0, 200000),
+	PM800_LDO(2,	LDO2,	0, 3,	LDO_ENA1_1, 1, 10000),
+	PM800_LDO(3,	LDO3,	0, 4,	LDO_ENA1_1, 2, 300000),
+	PM800_LDO(4,	LDO4,	0, 4,	LDO_ENA1_1, 3, 300000),
+	PM800_LDO(5,	LDO5,	0, 4,	LDO_ENA1_1, 4, 300000),
+	PM800_LDO(6,	LDO6,	0, 4,	LDO_ENA1_1, 5, 300000),
+	PM800_LDO(7,	LDO7,	0, 4,	LDO_ENA1_1, 6, 300000),
+	PM800_LDO(8,	LDO8,	0, 4,	LDO_ENA1_1, 7, 300000),
+	PM800_LDO(9,	LDO9,	0, 4,	LDO_ENA1_2, 0, 300000),
+	PM800_LDO(10,	LDO10,	0, 4,	LDO_ENA1_2, 1, 300000),
+	PM800_LDO(11,	LDO11,	0, 4,	LDO_ENA1_2, 2, 300000),
+	PM800_LDO(12,	LDO12,	0, 4,	LDO_ENA1_2, 3, 300000),
+	PM800_LDO(13,	LDO13,	0, 4,	LDO_ENA1_2, 4, 300000),
+	PM800_LDO(14,	LDO14,	0, 4,	LDO_ENA1_2, 5, 300000),
+	PM800_LDO(15,	LDO15,	0, 4,	LDO_ENA1_2, 6, 300000),
+	PM800_LDO(16,	LDO16,	0, 4,	LDO_ENA1_2, 7, 300000),
+	PM800_LDO(17,	LDO17,	0, 4,	LDO_ENA1_3, 0, 300000),
+	PM800_LDO(18,	LDO18,	0, 3,	LDO_ENA1_3, 1, 200000),
+	PM800_LDO(19,	LDO19,	0, 3,	LDO_ENA1_3, 2, 200000),
+
+	/* below 4 dvcs are fake, only used in new dvc */
+	PM800_DVC(BUCK1_AP_ACTIVE, 7, BUCK_ENA, 0, BUCK_ENA, 0, 300000),
+	PM800_DVC(BUCK1_AP_LPM, 7, BUCK_ENA, 0, BUCK_ENA, 0, 300000),
+	PM800_DVC(BUCK1_APSUB_IDLE, 7, BUCK_ENA, 0, BUCK_ENA, 0, 300000),
+	PM800_DVC(BUCK1_APSUB_SLEEP, 7, BUCK_ENA, 0, BUCK_ENA, 0, 300000),
 };
 
-#ifdef CONFIG_OF
-static int pm800_regulator_dt_init(struct platform_device *pdev,
-				    struct pm800_regulator_info *info,
-				    struct regulator_config *config)
-{
-	struct device_node *nproot, *np;
-	nproot = pdev->dev.parent->of_node;
-	if (!nproot)
-		return -ENODEV;
-	nproot = of_find_node_by_name(nproot, "regulators");
-	if (!nproot) {
-		dev_err(&pdev->dev, "failed to find regulators node\n");
-		return -ENODEV;
-	}
-	for_each_child_of_node(nproot, np) {
-		if (!of_node_cmp(np->name, info->desc.name)) {
-			config->init_data =
-				of_get_regulator_init_data(&pdev->dev, np);
-			config->of_node = np;
-			break;
-		}
-	}
-	return 0;
-}
-#else
-static int pm800_regulator_dt_init(struct platform_device *pdev,
-				    struct pm800_regulator_info *info,
-				    struct regulator_config *config)
-{
-	return -ENOSYS;
-}
-#endif
-
-static int pm800_regulator_probe(struct platform_device *pdev)
+static int __devinit pm800_regulator_probe(struct platform_device *pdev)
 {
 	struct pm80x_chip *chip = dev_get_drvdata(pdev->dev.parent);
-	struct regulator_init_data *pdata = pdev->dev.platform_data;
 	struct pm800_regulator_info *info = NULL;
-	struct regulator_config config = { };
-
+	struct regulator_init_data *pdata = pdev->dev.platform_data;
+	struct pm80x_platform_data *ppdata = (pdev->dev.parent)->platform_data;
 	struct resource *res;
-	int i;
+	int i, ret, dvc1, dvc2, vol;
+	unsigned int val, max1 = 0, max2 = 0, max3 = 0;
+	unsigned long flags;
 
 	res = platform_get_resource(pdev, IORESOURCE_IO, 0);
 	if (res == NULL) {
@@ -468,38 +805,128 @@ static int pm800_regulator_probe(struct platform_device *pdev)
 	}
 
 	if ((i < 0) || (i > PM800_ID_RG_MAX)) {
-		dev_err(&pdev->dev,
-			"failed to find regulator %d\n", res->start);
+		dev_err(&pdev->dev, "Failed to find regulator %d\n",
+			res->start);
 		return -EINVAL;
 	}
 
 	info->map = chip->subchip->regmap_power;
 	info->chip = chip;
+	info->dvc = ppdata->dvc;
+	spin_lock_init(&info->gpio_lock);
 
-	config.dev = &pdev->dev;
-	config.driver_data = info;
-
-	if (pm800_regulator_dt_init(pdev, info, &config))
-		if (pdata)
-			config.init_data = pdata;
-	config.regmap = chip->subchip->regmap_power;
-
-
-	info->regulator = regulator_register(&info->desc, &config);
+	info->regulator = regulator_register(&info->desc, &pdev->dev,
+					     pdata, info, NULL);
 	if (IS_ERR(info->regulator)) {
 		dev_err(&pdev->dev, "failed to register regulator %s\n",
 			info->desc.name);
 		return PTR_ERR(info->regulator);
 	}
+	/* dvc may not be used on other PMIC */
+	if ((info->dvc != NULL)
+	    && (info->dvc->gpio_dvc != 0)
+	    && (info->desc.id == PM800_ID_BUCK1)) {
+		ret = regmap_read(info->map, PM800_BUCK1_MISC1, &val);
+		if (ret < 0) {
+			dev_err(&pdev->dev, "Failed to read buck1 misc1: %d\n",
+				ret);
+			goto out1;
+		}
+
+		info->buck1_set_index = (val >> 3) & 0x07;
+		/* DVC gpio configuration */
+		if (gpio_request(info->dvc->dvc1, "DVC1")) {
+			dev_err(&pdev->dev,
+				"Failed to request GPIO for DVC1!\n");
+			goto out1;
+		}
+		if (gpio_request(info->dvc->dvc2, "DVC2")) {
+			dev_err(&pdev->dev,
+				"Failed to request GPIO for DVC2!\n");
+			goto out2;
+		}
+		/* Read the original voltage value set by U-boot */
+		dvc1 = !!gpio_get_value(info->dvc->dvc1);
+		dvc2 = !!gpio_get_value(info->dvc->dvc2);
+		info->dvc_val = (dvc2 << 1) | dvc1;
+		ret =
+		    regmap_read(info->map, PM800_BUCK1 + (info->dvc_val), &vol);
+		if (ret < 0) {
+			dev_err(&pdev->dev, "Failed to read dvc_val: %d\n",
+				ret);
+			goto out3;
+		}
+
+		/* Set the uboot voltage to reg of dvc */
+		for (i = 0; i < 4; i++)
+			if (i != info->dvc_val)
+				regmap_update_bits(info->map, PM800_BUCK1 + i,
+						   0x7f, vol);
+
+		spin_lock_irqsave(&info->gpio_lock, flags);
+		gpio_direction_output(info->dvc->dvc2, 0);
+		gpio_direction_output(info->dvc->dvc1, 0);
+		spin_unlock_irqrestore(&info->gpio_lock, flags);
+		/* Cache the dvc pin value */
+		info->dvc_val = 0;
+
+		/* Sort the voltage */
+		for (i = 0; i < info->dvc->size; i++)
+			if (max1 < info->dvc->vol_val[i])
+				max1 = info->dvc->vol_val[i];
+
+		for (i = 0; i < info->dvc->size; i++)
+			if ((max2 < info->dvc->vol_val[i]) &&
+			    (info->dvc->vol_val[i] != max1))
+				max2 = info->dvc->vol_val[i];
+
+		for (i = 0; i < info->dvc->size; i++)
+			if ((max3 < info->dvc->vol_val[i]) &&
+			    (info->dvc->vol_val[i] != max1) &&
+			    (info->dvc->vol_val[i] != max2))
+				max3 = info->dvc->vol_val[i];
+
+		info->dvc->vol_val[3] = max1;
+		info->dvc->vol_val[2] = max2;
+		info->dvc->vol_val[1] = max3;
+		info->dvc->vol_val[0] = BUCK1_table[vol];
+		/* Set value to the related regs */
+		for (i = 1; i < 4; i++) {
+			vol = info->dvc->vol_val[i];
+			regmap_update_bits(info->map, PM800_BUCK1 + i, 0x7f,
+					   BUCK1_VOL2REG(vol));
+		}
+	}
 
 	platform_set_drvdata(pdev, info);
+#ifdef CONFIG_DEBUG_FS
+	if (info->desc.id == PM800_ID_BUCK1)
+		pm800_buck1_debugfs_init(info);
+#endif
 	return 0;
+out3:
+	gpio_free(info->dvc->dvc2);
+out2:
+	gpio_free(info->dvc->dvc1);
+out1:
+	regulator_unregister(info->regulator);
+	return -EINVAL;
+
 }
 
-static int pm800_regulator_remove(struct platform_device *pdev)
+static int __devexit pm800_regulator_remove(struct platform_device *pdev)
 {
 	struct pm800_regulator_info *info = platform_get_drvdata(pdev);
+	if (info->dvc) {
+		gpio_free(info->dvc->dvc1);
+		gpio_free(info->dvc->dvc2);
+	}
+
 	platform_set_drvdata(pdev, NULL);
+#ifdef CONFIG_DEBUG_FS
+	if (info->debugfs)
+		pm800_buck1_debugfs_remove(info);
+#endif
 	regulator_unregister(info->regulator);
 	return 0;
 }
