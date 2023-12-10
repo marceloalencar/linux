@@ -20,6 +20,7 @@
 #include <linux/anon_inodes.h>
 #include <linux/ion.h>
 #include <linux/list.h>
+#include <linux/pxa_ion.h>
 #include <linux/memblock.h>
 #include <linux/miscdevice.h>
 #include <linux/export.h>
@@ -32,23 +33,23 @@
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <linux/dma-buf.h>
+#include <linux/oom.h>
+#include <linux/delay.h>
 
 #include "ion_priv.h"
 
 /**
  * struct ion_device - the metadata of the ion device node
  * @dev:		the actual misc device
- * @buffers:		an rb tree of all the existing buffers
- * @buffer_lock:	lock protecting the tree of buffers
- * @lock:		rwsem protecting the tree of heaps and clients
+ * @buffers:	an rb tree of all the existing buffers
+ * @lock:		lock protecting the buffers & heaps trees
  * @heaps:		list of all the heaps in the system
  * @user_clients:	list of all the clients created from userspace
  */
 struct ion_device {
 	struct miscdevice dev;
 	struct rb_root buffers;
-	struct mutex buffer_lock;
-	struct rw_semaphore lock;
+	struct mutex lock;
 	struct rb_root heaps;
 	long (*custom_ioctl) (struct ion_client *client, unsigned int cmd,
 			      unsigned long arg);
@@ -89,7 +90,8 @@ struct ion_client {
  * @buffer:		pointer to the buffer
  * @node:		node in the client's handle rbtree
  * @kmap_cnt:		count of times this client has mapped to kernel
- * @dmap_cnt:		count of times this client has mapped for dma
+ * @task:		used for debugging and oom
+ * @pid:		used for debugging and oom
  *
  * Modifications to node, map_cnt or mapping should be protected by the
  * lock in the client.  Other fields are never changed after initialization.
@@ -100,6 +102,13 @@ struct ion_handle {
 	struct ion_buffer *buffer;
 	struct rb_node node;
 	unsigned int kmap_cnt;
+	struct task_struct *task;
+	pid_t pid;
+};
+
+struct ion_vma_list {
+	struct list_head list;
+	struct vm_area_struct *vma;
 };
 
 bool ion_buffer_fault_user_mappings(struct ion_buffer *buffer)
@@ -193,6 +202,7 @@ static struct ion_buffer *ion_buffer_create(struct ion_heap *heap,
 			goto err;
 	}
 
+	buffer->pid = task_pid_nr(current->group_leader);
 	buffer->dev = dev;
 	buffer->size = len;
 	INIT_LIST_HEAD(&buffer->vmas);
@@ -207,9 +217,7 @@ static struct ion_buffer *ion_buffer_create(struct ion_heap *heap,
 	   cached mapping that mapping has been invalidated */
 	for_each_sg(buffer->sg_table->sgl, sg, buffer->sg_table->nents, i)
 		sg_dma_address(sg) = sg_phys(sg);
-	mutex_lock(&dev->buffer_lock);
 	ion_buffer_add(dev, buffer);
-	mutex_unlock(&dev->buffer_lock);
 	return buffer;
 
 err:
@@ -223,14 +231,23 @@ static void ion_buffer_destroy(struct kref *kref)
 {
 	struct ion_buffer *buffer = container_of(kref, struct ion_buffer, ref);
 	struct ion_device *dev = buffer->dev;
+	struct ion_vma_list *vma_list, *tmp;
+
+	/* remove the vmas that won't be used */
+	mutex_lock(&buffer->lock);
+	list_for_each_entry_safe(vma_list, tmp, &buffer->vmas, list) {
+		list_del(&vma_list->list);
+		kfree(vma_list);
+	}
+	mutex_unlock(&buffer->lock);
 
 	if (WARN_ON(buffer->kmap_cnt > 0))
 		buffer->heap->ops->unmap_kernel(buffer->heap, buffer);
 	buffer->heap->ops->unmap_dma(buffer->heap, buffer);
 	buffer->heap->ops->free(buffer);
-	mutex_lock(&dev->buffer_lock);
+	mutex_lock(&dev->lock);
 	rb_erase(&buffer->node, &dev->buffers);
-	mutex_unlock(&dev->buffer_lock);
+	mutex_unlock(&dev->lock);
 	if (buffer->flags & ION_FLAG_CACHED)
 		kfree(buffer->dirty);
 	kfree(buffer);
@@ -248,9 +265,9 @@ static int ion_buffer_put(struct ion_buffer *buffer)
 
 static void ion_buffer_add_to_handle(struct ion_buffer *buffer)
 {
-	mutex_lock(&buffer->lock);
+	mutex_lock(&buffer->dev->lock);
 	buffer->handle_count++;
-	mutex_unlock(&buffer->lock);
+	mutex_unlock(&buffer->dev->lock);
 }
 
 static void ion_buffer_remove_from_handle(struct ion_buffer *buffer)
@@ -264,7 +281,7 @@ static void ion_buffer_remove_from_handle(struct ion_buffer *buffer)
 	 * The taskcomm and pid can provide a debug hint as to where this fd
 	 * is in the system
 	 */
-	mutex_lock(&buffer->lock);
+	mutex_lock(&buffer->dev->lock);
 	buffer->handle_count--;
 	BUG_ON(buffer->handle_count < 0);
 	if (!buffer->handle_count) {
@@ -274,7 +291,7 @@ static void ion_buffer_remove_from_handle(struct ion_buffer *buffer)
 		get_task_comm(buffer->task_comm, task);
 		buffer->pid = task_pid_nr(task);
 	}
-	mutex_unlock(&buffer->lock);
+	mutex_unlock(&buffer->dev->lock);
 }
 
 static struct ion_handle *ion_handle_create(struct ion_client *client,
@@ -291,6 +308,8 @@ static struct ion_handle *ion_handle_create(struct ion_client *client,
 	ion_buffer_get(buffer);
 	ion_buffer_add_to_handle(buffer);
 	handle->buffer = buffer;
+	handle->task = current->group_leader;
+	handle->pid = task_pid_nr(handle->task);
 
 	return handle;
 }
@@ -346,7 +365,7 @@ static struct ion_handle *ion_handle_lookup(struct ion_client *client,
 	return NULL;
 }
 
-static bool ion_handle_validate(struct ion_client *client, struct ion_handle *handle)
+bool ion_handle_validate(struct ion_client *client, struct ion_handle *handle)
 {
 	struct rb_node *n = client->handles.rb_node;
 
@@ -385,6 +404,8 @@ static void ion_handle_add(struct ion_client *client, struct ion_handle *handle)
 	rb_insert_color(&handle->node, &client->handles);
 }
 
+static int ion_shrink(struct ion_heap *heap, int kill_adj);
+
 struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 			     size_t align, unsigned int heap_mask,
 			     unsigned int flags)
@@ -393,6 +414,7 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 	struct ion_handle *handle;
 	struct ion_device *dev = client->dev;
 	struct ion_buffer *buffer = NULL;
+	struct ion_heap *heap_found = NULL;
 
 	pr_debug("%s: len %d align %d heap_mask %u flags %x\n", __func__, len,
 		 align, heap_mask, flags);
@@ -407,7 +429,8 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 
 	len = PAGE_ALIGN(len);
 
-	down_read(&dev->lock);
+retry:
+	mutex_lock(&dev->lock);
 	for (n = rb_first(&dev->heaps); n != NULL; n = rb_next(n)) {
 		struct ion_heap *heap = rb_entry(n, struct ion_heap, node);
 		/* if the client doesn't support this heap type */
@@ -416,11 +439,17 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 		/* if the caller didn't specify this heap type */
 		if (!((1 << heap->id) & heap_mask))
 			continue;
+		heap_found = heap;
 		buffer = ion_buffer_create(heap, dev, len, align, flags);
 		if (!IS_ERR_OR_NULL(buffer))
 			break;
 	}
-	up_read(&dev->lock);
+	mutex_unlock(&dev->lock);
+
+	if ((buffer == ERR_PTR(-ENOMEM) && heap_found)) {
+		if (!ion_shrink(heap_found, 0))
+			goto retry;
+	}
 
 	if (buffer == NULL)
 		return ERR_PTR(-ENODEV);
@@ -429,6 +458,18 @@ struct ion_handle *ion_alloc(struct ion_client *client, size_t len,
 		return ERR_PTR(PTR_ERR(buffer));
 
 	handle = ion_handle_create(client, buffer);
+
+	if (!ion_buffer_cached(buffer)) {
+		struct scatterlist *sg;
+		int i;
+
+		mutex_lock(&buffer->lock);
+		for_each_sg(buffer->sg_table->sgl, sg,
+			buffer->sg_table->nents, i) {
+			dma_sync_sg_for_device(NULL, sg, 1, DMA_BIDIRECTIONAL);
+		}
+		mutex_unlock(&buffer->lock);
+	}
 
 	/*
 	 * ion_buffer_create will create a buffer with a ref_cnt of 1,
@@ -666,7 +707,7 @@ struct ion_client *ion_client_create(struct ion_device *dev,
 	client->task = task;
 	client->pid = pid;
 
-	down_write(&dev->lock);
+	mutex_lock(&dev->lock);
 	p = &dev->clients.rb_node;
 	while (*p) {
 		parent = *p;
@@ -684,10 +725,11 @@ struct ion_client *ion_client_create(struct ion_device *dev,
 	client->debug_root = debugfs_create_file(debug_name, 0664,
 						 dev->debug_root, client,
 						 &debug_client_fops);
-	up_write(&dev->lock);
+	mutex_unlock(&dev->lock);
 
 	return client;
 }
+EXPORT_SYMBOL(ion_client_create);
 
 void ion_client_destroy(struct ion_client *client)
 {
@@ -700,12 +742,12 @@ void ion_client_destroy(struct ion_client *client)
 						     node);
 		ion_handle_destroy(&handle->ref);
 	}
-	down_write(&dev->lock);
+	mutex_lock(&dev->lock);
 	if (client->task)
 		put_task_struct(client->task);
 	rb_erase(&client->node, &dev->clients);
 	debugfs_remove_recursive(client->debug_root);
-	up_write(&dev->lock);
+	mutex_unlock(&dev->lock);
 
 	kfree(client);
 }
@@ -762,11 +804,6 @@ static int ion_buffer_alloc_dirty(struct ion_buffer *buffer)
 	return 0;
 }
 
-struct ion_vma_list {
-	struct list_head list;
-	struct vm_area_struct *vma;
-};
-
 static void ion_buffer_sync_for_device(struct ion_buffer *buffer,
 				       struct device *dev,
 				       enum dma_data_direction dir)
@@ -795,6 +832,20 @@ static void ion_buffer_sync_for_device(struct ion_buffer *buffer,
 			       NULL);
 	}
 	mutex_unlock(&buffer->lock);
+}
+
+/* in buffer->lock */
+struct vm_area_struct *pxa_ion_find_vma(struct ion_buffer *buffer)
+{
+	struct ion_vma_list *vma_list;
+
+	list_for_each_entry(vma_list, &buffer->vmas, list) {
+		struct vm_area_struct *vma = vma_list->vma;
+		if (vma->vm_mm == current->mm) {
+			return vma;
+		}
+	}
+	return NULL;
 }
 
 int ion_vm_fault(struct vm_area_struct *vma, struct vm_fault *vmf)
@@ -857,6 +908,11 @@ struct vm_operations_struct ion_vma_ops = {
 	.fault = ion_vm_fault,
 };
 
+struct vm_operations_struct pxa_ion_vma_ops = {
+	.open = ion_vm_open,
+	.close = ion_vm_close,
+};
+
 static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
@@ -882,6 +938,15 @@ static int ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 	/* now map it to userspace */
 	ret = buffer->heap->ops->map_user(buffer->heap, buffer, vma);
 	mutex_unlock(&buffer->lock);
+
+	/* set up the vma here, so that we can find it via pxa_ion_find_vma */
+	if ((buffer->flags & ION_FLAG_CACHED) &&
+		(buffer->flags & ION_FLAG_CACHED_NEEDS_SYNC)) {
+		vma->vm_private_data = buffer;
+		/* without vm fault hook */
+		vma->vm_ops = &pxa_ion_vma_ops;
+		ion_vm_open(vma);
+	}
 
 	if (ret)
 		pr_err("%s: failure mapping buffer to userspace\n",
@@ -1022,10 +1087,12 @@ end:
 }
 EXPORT_SYMBOL(ion_import_dma_buf);
 
-static int ion_sync_for_device(struct ion_client *client, int fd)
+static int ion_sync_for_device(struct ion_client *client,
+			struct ion_pxa_cache_region *region)
 {
 	struct dma_buf *dmabuf;
 	struct ion_buffer *buffer;
+	int fd = region->fd;
 
 	dmabuf = dma_buf_get(fd);
 	if (IS_ERR_OR_NULL(dmabuf))
@@ -1039,9 +1106,8 @@ static int ion_sync_for_device(struct ion_client *client, int fd)
 		return -EINVAL;
 	}
 	buffer = dmabuf->priv;
-
 	dma_sync_sg_for_device(NULL, buffer->sg_table->sgl,
-			       buffer->sg_table->nents, DMA_BIDIRECTIONAL);
+				buffer->sg_table->nents, region->dir);
 	dma_buf_put(dmabuf);
 	return 0;
 }
@@ -1119,11 +1185,11 @@ static long ion_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	}
 	case ION_IOC_SYNC:
 	{
-		struct ion_fd_data data;
-		if (copy_from_user(&data, (void __user *)arg,
-				   sizeof(struct ion_fd_data)))
+		struct ion_pxa_cache_region region;
+		if (copy_from_user(&region, (void __user *)arg,
+				   sizeof(struct ion_pxa_cache_region)))
 			return -EFAULT;
-		ion_sync_for_device(client, data.fd);
+		ion_sync_for_device(client, &region);
 		break;
 	}
 	case ION_IOC_CUSTOM:
@@ -1201,9 +1267,14 @@ static int ion_debug_heap_show(struct seq_file *s, void *unused)
 	size_t total_size = 0;
 	size_t total_orphaned_size = 0;
 
-	seq_printf(s, "%16.s %16.s %16.s\n", "client", "pid", "size");
-	seq_printf(s, "----------------------------------------------------\n");
+	seq_printf(s, "%16.s %16.s %16.s %16.s\n",
+		"client", "pid", "size", "oom_score_adj");
+	seq_printf(s, "---------------------------------------------------\n");
 
+	/*
+	 * If pid is duplicate, it means that the same process opens
+	 * /dev/ion multiples.
+	 */
 	for (n = rb_first(&dev->clients); n; n = rb_next(n)) {
 		struct ion_client *client = rb_entry(n, struct ion_client,
 						     node);
@@ -1214,8 +1285,9 @@ static int ion_debug_heap_show(struct seq_file *s, void *unused)
 			char task_comm[TASK_COMM_LEN];
 
 			get_task_comm(task_comm, client->task);
-			seq_printf(s, "%16.s %16u %16u\n", task_comm,
-				   client->pid, size);
+			seq_printf(s, "%16.s %16u %16u %16d\n", task_comm,
+				   client->pid, size,
+				   client->task->signal->oom_score_adj);
 		} else {
 			seq_printf(s, "%16.s %16u %16u\n", client->name,
 				   client->pid, size);
@@ -1224,7 +1296,7 @@ static int ion_debug_heap_show(struct seq_file *s, void *unused)
 	seq_printf(s, "----------------------------------------------------\n");
 	seq_printf(s, "orphaned allocations (info is from last known client):"
 		   "\n");
-	mutex_lock(&dev->buffer_lock);
+	mutex_lock(&dev->lock);
 	for (n = rb_first(&dev->buffers); n; n = rb_next(n)) {
 		struct ion_buffer *buffer = rb_entry(n, struct ion_buffer,
 						     node);
@@ -1233,12 +1305,12 @@ static int ion_debug_heap_show(struct seq_file *s, void *unused)
 		total_size += buffer->size;
 		if (!buffer->handle_count) {
 			seq_printf(s, "%16.s %16u %16u %d %d\n", buffer->task_comm,
-				   buffer->pid, buffer->size, buffer->kmap_cnt,
-				   atomic_read(&buffer->ref.refcount));
+				buffer->pid, buffer->size, buffer->kmap_cnt,
+				atomic_read(&(&buffer->ref)->refcount));
 			total_orphaned_size += buffer->size;
 		}
 	}
-	mutex_unlock(&dev->buffer_lock);
+	mutex_unlock(&dev->lock);
 	seq_printf(s, "----------------------------------------------------\n");
 	seq_printf(s, "%16.s %16u\n", "total orphaned",
 		   total_orphaned_size);
@@ -1248,6 +1320,27 @@ static int ion_debug_heap_show(struct seq_file *s, void *unused)
 	if (heap->debug_show)
 		heap->debug_show(heap, s, unused);
 
+	seq_printf(s, "\n");
+	seq_printf(s, "%8.s %8.s %10.s %6.s %6.s %6.s %6.s %s\n",
+		"handle", "phy", "size", "flags", "cnt", "pid", "oom", "task");
+	for (n = rb_first(&dev->clients); n; n = rb_next(n)) {
+		struct ion_client *c;
+		struct rb_node *m;
+		c = rb_entry(n, struct ion_client, node);
+		for (m = rb_first(&c->handles); m; m = rb_next(m)) {
+			struct ion_handle *h;
+			h = rb_entry(m, struct ion_handle, node);
+			seq_printf(s,
+				"%08x %08x %10.d %6.lx %6.u %6.u %6.d %s\n",
+				(unsigned int)h,
+				(unsigned int)h->buffer->priv_phys,
+				h->buffer->size, h->buffer->flags,
+				h->buffer->handle_count, h->pid,
+				h->task->signal->oom_score_adj, h->task->comm);
+		}
+	}
+
+	seq_printf(s, "\n");
 	return 0;
 }
 
@@ -1256,12 +1349,87 @@ static int ion_debug_heap_open(struct inode *inode, struct file *file)
 	return single_open(file, ion_debug_heap_show, inode->i_private);
 }
 
+static ssize_t
+ion_debug_heap_write(struct file *file, const char __user *ubuf,
+					size_t count, loff_t *ppos)
+{
+	struct ion_heap *heap =
+		((struct seq_file *)file->private_data)->private;
+	char buf[16];
+	long kill_adj, ret;
+
+	memset(buf, 0, sizeof(buf));
+
+	if (copy_from_user(&buf, ubuf, min_t(size_t, sizeof(buf) - 1, count)))
+		return -EFAULT;
+
+	ret = kstrtol(buf, 10, &kill_adj);
+	if (ret)
+		return ret;
+
+	ion_shrink(heap, kill_adj);
+
+	return count;
+}
 static const struct file_operations debug_heap_fops = {
 	.open = ion_debug_heap_open,
+	.write = ion_debug_heap_write,
 	.read = seq_read,
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+
+/*
+ * ion_shrink
+ * kill all tasks referd the buffer by selected task
+ */
+static int ion_shrink(struct ion_heap *heap, int kill_adj)
+{
+	struct rb_node *n, *m;
+	struct ion_device *dev = heap->dev;
+	struct ion_client *c;
+	struct ion_handle *h;
+	struct task_struct *task_to_kill = NULL;
+	int score_max = 0;
+	pid_t pid_this, pid_to_kill = 0;
+
+	pid_this = task_pid_nr(current->group_leader);
+
+	for (n = rb_first(&dev->clients); n; n = rb_next(n)) {
+		c = rb_entry(n, struct ion_client, node);
+		for (m = rb_first(&c->handles); m; m = rb_next(m)) {
+			int score;
+			h = rb_entry(m, struct ion_handle, node);
+
+			if (!h->task || (h->pid == pid_this))
+				continue;
+			if (!find_task_by_vpid(h->pid))
+				continue;
+			if (h->buffer->heap->type != heap->type)
+				continue;
+			score = h->task->signal->oom_score_adj;
+			if (score <= kill_adj || score < score_max)
+				continue;
+			if (test_tsk_thread_flag(h->task, TIF_MEMDIE))
+				continue;
+
+			task_to_kill = h->task;
+			pid_to_kill = h->pid;
+			score_max = score;
+		}
+	}
+
+	if (task_to_kill) {
+		send_sig(SIGKILL, task_to_kill, 0);
+		set_tsk_thread_flag(task_to_kill, TIF_MEMDIE);
+		pr_info("SIGKILL pid: %u\n", pid_to_kill);
+		msleep(20);
+		return 0;
+	}
+
+	pr_info("no suitable task found to kill\n");
+	return -EAGAIN;
+}
 
 void ion_device_add_heap(struct ion_device *dev, struct ion_heap *heap)
 {
@@ -1275,7 +1443,7 @@ void ion_device_add_heap(struct ion_device *dev, struct ion_heap *heap)
 		       __func__);
 
 	heap->dev = dev;
-	down_write(&dev->lock);
+	mutex_lock(&dev->lock);
 	while (*p) {
 		parent = *p;
 		entry = rb_entry(parent, struct ion_heap, node);
@@ -1296,7 +1464,7 @@ void ion_device_add_heap(struct ion_device *dev, struct ion_heap *heap)
 	debugfs_create_file(heap->name, 0664, dev->debug_root, heap,
 			    &debug_heap_fops);
 end:
-	up_write(&dev->lock);
+	mutex_unlock(&dev->lock);
 }
 
 struct ion_device *ion_device_create(long (*custom_ioctl)
@@ -1327,8 +1495,7 @@ struct ion_device *ion_device_create(long (*custom_ioctl)
 
 	idev->custom_ioctl = custom_ioctl;
 	idev->buffers = RB_ROOT;
-	mutex_init(&idev->buffer_lock);
-	init_rwsem(&idev->lock);
+	mutex_init(&idev->lock);
 	idev->heaps = RB_ROOT;
 	idev->clients = RB_ROOT;
 	return idev;
@@ -1356,3 +1523,4 @@ void __init ion_reserve(struct ion_platform_data *data)
 			       data->heaps[i].base);
 	}
 }
+
