@@ -15,6 +15,16 @@
 #ifndef __MMP_CAMERA_H
 #define __MMP_CAMERA_H
 
+/* All the Micro are for samsung debug, by Vincent Wan. */
+//#define __DEBUG_DMA_DONE 						/* Set frames finished interrupt indicating, defined for 'DMA done', undefined for 'EOF detect', prefer 'dma done'.*/
+#define __DEBUG_ENABLE_OVERFLOWIRQ			/* Enable overflow irq */
+#undef __DEBUG_DUMP_REGISTER					/* Dump All CCIC registers */
+#undef __DEBUG_ENABLE_RAWSTATUS				/* Read the raw status registers */
+#define SSG_SKIP_FRAMES 0						/* Skip the frames, 0: no skip, 1: skip one frame,2:skip two frames */
+#undef __ENABLE_DDR_MIN_312MHZ					/* Enable limit min ddr clock to 312MHZ */
+#undef __DEBUG_STREAM_ON_OFF_LOG				/* Enable stream on/off kernel log */
+#undef __DEBUG_ENABLE_COUNTS_CHECK
+#undef __DEBUG_ENABLE_SKIP_EOF_CHECK
 /*
  * Y.U.V. reg define
  */
@@ -47,6 +57,10 @@
 #define REG_IRQMASK	0x2c	/* IRQ mask - same bits as IRQSTAT */
 
 #define REG_IRQSTAT	0x30	/* IRQ status / clear */
+#define   IRQ_DMA_DONE0	  0x01 << 18	/* Dma done of frame 0 */
+#define   IRQ_DMA_DONE1	  0x01 << 19	/* Dma done of frame 1 */
+#define   IRQ_DMA_DONE2	  0x01 << 20	/* Dma done of frame 2 */
+
 #define   IRQ_EOF0	  0x00000001	/* End of frame 0 */
 #define   IRQ_EOF1	  0x00000002	/* End of frame 1 */
 #define   IRQ_EOF2	  0x00000004	/* End of frame 2 */
@@ -55,10 +69,12 @@
 #define   IRQ_SOF2	  0x00000020	/* Start of frame 2 */
 #define   IRQ_OVERFLOW	  0x00000040	/* FIFO overflow */
 #define   FRAMEIRQS_EOF   (IRQ_EOF0 | IRQ_EOF1 | IRQ_EOF2)
+#define   FRAMEIRQS_DMA_DONE   (IRQ_DMA_DONE0 | IRQ_DMA_DONE1 | IRQ_DMA_DONE2)
 #define   FRAMEIRQS_SOF   (IRQ_SOF0 | IRQ_SOF1 | IRQ_SOF2)
-#define   FRAMEIRQS	  (IRQ_EOF0 | IRQ_EOF1 | IRQ_EOF2 | \
-			   IRQ_SOF0 | IRQ_SOF1 | IRQ_SOF2)
+#define   FRAMEIRQS	  (FRAMEIRQS_EOF | FRAMEIRQS_SOF)
+#define   FRAMEIRQS_DMA	  (FRAMEIRQS_DMA_DONE | FRAMEIRQS_SOF)
 #define   ALLIRQS	  (FRAMEIRQS | IRQ_OVERFLOW)
+#define   ALLIRQS_DMA	  (FRAMEIRQS_DMA | IRQ_OVERFLOW)
 
 #define REG_IMGSIZE	0x34	/* Image size */
 #define  IMGSZ_V_MASK	  0x1fff0000
@@ -124,11 +140,16 @@
 #define   C1_PWRDWN	  0x10000000	/* Power down */
 #define   C1_DMAPOSTED	  0x40000000	/* DMA Posted Select */
 
+#define REG_CTRL2	0x44	/* Control 2 */
+#define ISIM_FIX	0x80000000	/* ISIM FIX */
 #define REG_CTRL3	0x1ec	/* CCIC parallel mode */
 
 #define REG_LNNUM	0x60	/* Lines num DMA filled */
 
 #define REG_CLKCTRL	0x88	/* Clock control */
+
+#define REG_FRAME_CNT 0x23c	/* Frame byte count */
+
 #define   CLK_DIV_MASK	  0x0000ffff	/* Upper bits RW "reserved" */
 
 /*
@@ -145,7 +166,7 @@
  * 3	- Use Three Buffers mode
  */
 #define MAX_DMA_BUFS	2
-
+#define CF_FRMAE_OVERFLOW	(CF_FRAME_SOF0 + MAX_DMA_BUFS)
 /*
  * Basic frame states
  */
@@ -153,6 +174,9 @@ struct mmp_frame_state {
 	int frames;
 	int singles;
 	int delivered;
+#if MAX_DMA_BUFS == 3
+	int tribufs;	/* Only tribufs == 2 can enter single buffer mode */
+#endif
 };
 
 struct yuv_pointer_t {
@@ -194,13 +218,40 @@ struct mmp_camera_dev {
 	struct mutex s_mutex;		/* Access to this structure */
 	struct v4l2_pix_format pix_format;
 	unsigned long flags;		/* Indicate frame buffer state */
-	struct mmp_frame_state frame_state;
+	struct mmp_frame_state frame_state;	/* Frame state counter */
 	enum mmp_camera_state state;
 	struct mmp_buffer *vb_bufs[MAX_DMA_BUFS];
 	unsigned int nbufs;		/* How many bufs are used for ccic */
 	struct vb2_alloc_ctx *vb_alloc_ctx;
 	int frame_rate;
+	struct pm_qos_request qos_ddr;
+#ifdef CONFIG_VIDEO_MRVL_CAM_DEBUG
+	struct ccic_mcd		mcd_root;
+	struct mcd_dphy		mcd_dphy;
+	/* in current design, DPHY and CCIC is coupled, so have to put
+	 * mcd_dphy_hw here, should move to a proper place in future */
+	struct mcd_dphy_hw	mcd_dphy_hw;
+	struct mcd_dma		mcd_ccic;
+	struct mcd_vdev		mcd_vdev;
+	struct mcd_sensor	mcd_sensor;
+#endif
+	struct pm_qos_request qos_idle;
 };
+
+#ifdef CONFIG_VIDEO_MRVL_CAM_DEBUG
+/* Get the counter value */
+#define GET(mcd, ent_id, val_id) \
+	mcd_value_read(&(mcd.pentity[ent_id]->value[val_id]))
+/* Set the counter value */
+#define SET(mcd, ent_id, val_id, val) \
+	mcd_value_set(&(mcd.pentity[ent_id]->value[val_id]), val)
+/* increase or decrease the counter value */
+#define PEG(mcd, ent_id, val_id, cnt) \
+	mcd_value_peg(&(mcd.pentity[ent_id]->value[val_id]), (cnt))
+/* Set the counter value 0 */
+#define CLEAR(mcd, ent_id, val_id) \
+	mcd_value_set(&(mcd.pentity[ent_id]->value[val_id]), 0)
+#endif
 
 /*
  * Device register I/O
@@ -238,4 +289,3 @@ static inline void ccic_reg_clear_bit(struct mmp_camera_dev *pcdev,
 }
 
 #endif
-

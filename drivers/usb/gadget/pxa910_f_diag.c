@@ -18,7 +18,6 @@
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <linux/usb/composite.h>
-#include <linux/workqueue.h>
 
 #include "pxa910_u_serial.h"
 #include "gadget_chips.h"
@@ -133,7 +132,7 @@ static struct usb_endpoint_descriptor pxa910_diag_ss_out_desc = {
 };
 
 static struct usb_ss_ep_comp_descriptor pxa910_diag_ss_bulk_comp_desc = {
-	.bLength =              sizeof(pxa910_diag_ss_bulk_comp_desc),
+	.bLength =              sizeof pxa910_diag_ss_bulk_comp_desc,
 	.bDescriptorType =      USB_DT_SS_ENDPOINT_COMP,
 };
 
@@ -240,8 +239,8 @@ pxa910_diag_bind(struct usb_configuration *c, struct usb_function *f)
 	ep->driver_data = cdev;	/* claim */
 
 	/* copy descriptors */
-	f->fs_descriptors = usb_copy_descriptors(pxa910_diag_fs_function);
-	if (!f->fs_descriptors)
+	f->descriptors = usb_copy_descriptors(pxa910_diag_fs_function);
+	if (!f->descriptors)
 		goto fail;
 
 	/* support all relevant hardware speeds... we expect that when
@@ -299,7 +298,7 @@ pxa910_diag_unbind(struct usb_configuration *c, struct usb_function *f)
 		usb_free_descriptors(f->hs_descriptors);
 	if (gadget_is_superspeed(c->cdev->gadget))
 		usb_free_descriptors(f->ss_descriptors);
-	usb_free_descriptors(f->fs_descriptors);
+	usb_free_descriptors(f->descriptors);
 	kfree(diag);
 }
 
@@ -336,7 +335,7 @@ int pxa910_diag_bind_config(struct usb_configuration *c, u8 port_num)
 	}
 
 	/* allocate and initialize one new instance */
-	diag = kzalloc(sizeof(*diag), GFP_KERNEL);
+	diag = kzalloc(sizeof *diag, GFP_KERNEL);
 	if (!diag)
 		return -ENOMEM;
 
@@ -394,7 +393,7 @@ int gs_marvell_diag_send(const unsigned char *buf, int count)
 
 	/* Assume that we have only one port */
 	port = pxa910_ports[GS_DIAG_PORT_BASE].port;
-	tty = port->port.tty;
+	tty = port->port_tty;
 
 	if (tty == NULL || tty->driver_data == NULL || port->port_usb == NULL)
 		return count;
@@ -421,7 +420,7 @@ int gs_marvell_diag_send(const unsigned char *buf, int count)
 			p_port_send = &port->port_usb->port_send;
 		} else {
 			p_port_send = NULL;
-			pr_info("%s: usb port is released.\n",
+			printk(KERN_INFO "%s: usb port is released.\n",
 					__func__);
 		}
 
@@ -432,7 +431,7 @@ int gs_marvell_diag_send(const unsigned char *buf, int count)
 						       10 * HZ / 1000);
 
 		port = pxa910_ports[GS_DIAG_PORT_BASE].port;
-		tty = port->port.tty;
+		tty = port->port_tty;
 		if (tty == NULL || tty->driver_data == NULL
 		    || port->port_usb == NULL)
 			return count;
@@ -474,7 +473,7 @@ static void gs_marvell_diag_rx_push(unsigned long _port)
 
 	/* hand any queued data to the tty */
 	spin_lock_irq(&port->port_lock);
-	tty = port->port.tty;
+	tty = port->port_tty;
 	while (!list_empty(queue)) {
 		struct usb_request *req;
 
@@ -497,7 +496,7 @@ static void gs_marvell_diag_rx_push(unsigned long _port)
 
 		default:
 			/* presumably a transient fault */
-			pr_warn("%d: unexpected RX status %d\n",
+			pr_warning(PREFIX "%d: unexpected RX status %d\n",
 				   port->port_num, req->status);
 			/* FALLTHROUGH */
 		case 0:
@@ -528,7 +527,7 @@ static void gs_marvell_diag_rx_push(unsigned long _port)
 					goto recycle;
 			}
 
-			count = tty_insert_flip_string(tty->port, packet, size);
+			count = tty_insert_flip_string(tty, packet, size);
 			if (count)
 				do_push = true;
 			if (count != size) {
@@ -550,12 +549,12 @@ recycle:
 	 */
 	if (tty && do_push) {
 		spin_unlock_irq(&port->port_lock);
-		tty_flip_buffer_push(tty->port);
+		tty_flip_buffer_push(tty);
 		wake_up_interruptible(&tty->read_wait);
 		spin_lock_irq(&port->port_lock);
 
 		/* tty may have been closed */
-		tty = port->port.tty;
+		tty = port->port_tty;
 	}
 
 	/* We want our data queue to become empty ASAP, keeping data
@@ -571,7 +570,7 @@ recycle:
 			if (do_push)
 				tasklet_schedule(&port->push);
 			else
-				pr_warn("%d: RX not scheduled?\n",
+				pr_warning(PREFIX "%d: RX not scheduled?\n",
 					   port->port_num);
 		}
 	}
@@ -583,7 +582,8 @@ recycle:
 	spin_unlock_irq(&port->port_lock);
 }
 
-static int gs_marvell_diag_port_alloc(unsigned port_num,
+static int __init
+gs_marvell_diag_port_alloc(unsigned port_num,
 			   struct usb_cdc_line_coding *coding)
 {
 	struct pxa910_gs_port *port;
@@ -592,8 +592,8 @@ static int gs_marvell_diag_port_alloc(unsigned port_num,
 	if (port == NULL)
 		return -ENOMEM;
 
-	tty_port_init(&port->port);
 	spin_lock_init(&port->port_lock);
+	init_waitqueue_head(&port->close_wait);
 	init_waitqueue_head(&port->drain_wait);
 
 	tasklet_init(&port->push, gs_marvell_diag_rx_push, (unsigned long)port);
@@ -604,32 +604,30 @@ static int gs_marvell_diag_port_alloc(unsigned port_num,
 
 	port->port_num = port_num;
 	port->port_line_coding = *coding;
-	port->tx_wq = create_singlethread_workqueue("diag_gadget_tx");
-	INIT_WORK(&port->tx_work, pxa910_gs_tx_worker);
 	pxa910_ports[port_num].port = port;
 
 	return 0;
 }
 
 #ifdef DIAG_USB_TEST
-static void diagUsbTest3(void)
+static void diagUsbTest3()
 {
 	int i;
 	int ret;
 	unsigned long start, end, timeuse;
 
 	memset(testbuf, 'b', sizeof(testbuf));
-	pr_info("diag usb test start...\n");
+	printk(KERN_INFO "diag usb test start...\n");
 	msleep_interruptible(1000);
 
 	start = jiffies;
 	for (i = 0; i < lpcunt; i++) {
 		ret = gs_usb_write(gs_diag_tty, testbuf, sizeof(testbuf));
 		if (ret != sizeof(testbuf))
-			pr_info("usb write error!ret=%d\n", ret);
+			printk(KERN_ERR "usb write error!ret=%d\n", ret);
 
 		while (!writecomplete) {
-			if (wait_event_interruptible(wcwaitQ,
+			if (wait_event_interruptible(wcwaitQ, \
 						writecomplete == 1))
 				continue;
 		}
@@ -637,7 +635,7 @@ static void diagUsbTest3(void)
 	}
 	end = jiffies;
 	timeuse = (end - start) * 1000 / HZ;
-	pr_info("sending %d Kbytes to use take %d ms\n",
+	printk(KERN_INFO "sending %d Kbytes to use take %d ms\n",
 	       lpcunt * sizeof(testbuf) / 1024, timeuse);
 }
 
@@ -717,7 +715,7 @@ int pxa910_diag_gserial_setup(struct usb_gadget *g, unsigned count)
 	struct usb_cdc_line_coding coding;
 	int status;
 
-	if (count == 0 || count > PXA910_N_PORTS)
+	if (count == 0 || count >= PXA910_N_PORTS)
 		return -EINVAL;
 
 	gs_diag_tty_driver = alloc_tty_driver(count);
@@ -776,13 +774,10 @@ int pxa910_diag_gserial_setup(struct usb_gadget *g, unsigned count)
 	/* ... and sysfs class devices, so mdev/udev make /dev/ttyGS* */
 	for (i = 0; i < count; i++) {
 		struct device *tty_dev;
-		struct pxa910_gs_port *port =
-			pxa910_ports[GS_DIAG_PORT_BASE + i].port;
 
-		tty_dev = tty_port_register_device(&port->port,
-			gs_diag_tty_driver, i, &g->dev);
+		tty_dev = tty_register_device(gs_diag_tty_driver, i, &g->dev);
 		if (IS_ERR(tty_dev))
-			pr_warn("%s: no classdev for port %d, err %ld\n",
+			pr_warning("%s: no classdev for port %d, err %ld\n",
 				   __func__, i, PTR_ERR(tty_dev));
 	}
 
@@ -818,6 +813,10 @@ void pxa910_diag_gserial_cleanup(void)
 	if (!gs_diag_tty_driver)
 		return;
 
+	/* start sysfs and /dev/ttyGS* node removal */
+	for (i = 0; i < n_diag_ports; i++)
+		tty_unregister_device(gs_diag_tty_driver, i);
+
 	for (i = 0; i < n_diag_ports; i++) {
 		/* prevent new opens */
 		mutex_lock(&pxa910_ports[GS_DIAG_PORT_BASE + i].lock);
@@ -826,16 +825,13 @@ void pxa910_diag_gserial_cleanup(void)
 		mutex_unlock(&pxa910_ports[GS_DIAG_PORT_BASE + i].lock);
 
 		tasklet_kill(&port->push);
-		destroy_workqueue(port->tx_wq);
+
 		/* wait for old opens to finish */
-		wait_event(port->port.close_wait, pxa910_gs_closed(port));
+		wait_event(port->close_wait, pxa910_gs_closed(port));
 
 		WARN_ON(port->port_usb != NULL);
 
-		tty_port_destroy(&port->port);
 		kfree(port);
-
-		tty_unregister_device(gs_modem_tty_driver, i);
 	}
 	n_diag_ports = 0;
 

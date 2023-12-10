@@ -381,6 +381,9 @@ enum {
 	MFP_PIN_MMC1_CD,
 	MFP_PIN_MMC1_WP,
 
+	/* additional pins on PXA910 */
+	MFP_PIN_VCXOREQ,
+
 	/* additional pins on PXA930 */
 	MFP_PIN_GSIM_UIO,
 	MFP_PIN_GSIM_UCLK,
@@ -395,6 +398,19 @@ enum {
 	MFP_PIN_TWSI4_SCL,
 	MFP_PIN_TWSI4_SDA,
 	MFP_PIN_CLK_REQ,
+
+	/* additional pins on PXA988 */
+	MFP_PIN_ANT_SW4,
+	MFP_PIN_VCXO_OUT,
+	MFP_PIN_VCXO_REQ,
+
+#ifdef CONFIG_SEC_GPIO_DVS
+	MFP_PIN_PRI_TDI,
+	MFP_PIN_PRI_TMS,
+	MFP_PIN_PRI_TCK,
+	MFP_PIN_PRI_TDO,
+	MFP_PIN_SLAVE_RESET_OUT,
+#endif
 
 	MFP_PIN_MAX,
 };
@@ -547,6 +563,7 @@ void mfp_write(int mfp, unsigned long mfpr_val);
 void mfp_config(unsigned long *mfp_cfgs, int num);
 void mfp_config_run(void);
 void mfp_config_lpm(void);
+void mfp_config_edge(int mfp, unsigned long edge);
 #endif /* CONFIG_PXA3xx || CONFIG_PXA95x || CONFIG_ARCH_MMP */
 
 #endif /* __ASM_PLAT_MFP_H */

@@ -1093,8 +1093,6 @@ mtp_function_bind(struct usb_configuration *c, struct usb_function *f)
 	id = usb_interface_id(c, f);
 	if (id < 0)
 		return id;
-	mtp_interface_desc.bInterfaceNumber = id;
-
 	if (!strcmp(f->name, "mtp"))
 		mtp_interface_desc.bInterfaceNumber = id;
 	else

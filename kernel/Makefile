@@ -123,14 +123,14 @@ $(obj)/config_data.h: $(obj)/config_data.gz FORCE
 
 $(obj)/time.o: $(obj)/timeconst.h
 
-targets += gitinfo.S
-quiet_cmd_cgitinfo = CGIT    $@
-      cmd_cgitinfo = $(CGITINFO) $(srctree) > $@
-$(obj)/gitinfo.S: FORCE
-	$(call cmd,cgitinfo)
-
 quiet_cmd_timeconst  = TIMEC   $@
       cmd_timeconst  = $(PERL) $< $(CONFIG_HZ) > $@
 targets += timeconst.h
 $(obj)/timeconst.h: $(src)/timeconst.pl FORCE
 	$(call if_changed,timeconst)
+
+targets += gitinfo.S
+quiet_cmd_cgitinfo = CGIT    $@
+      cmd_cgitinfo = $(CGITINFO) > $@
+$(obj)/gitinfo.S: FORCE
+	$(call cmd,cgitinfo)

@@ -31,11 +31,13 @@ struct pxa3xx_nand_cmdset {
 
 struct pxa3xx_nand_flash {
 	char		*name;
-	uint32_t	chip_id;
+	uint16_t	chip_id;
+	uint16_t	ext_id;
 	unsigned int	page_per_block; /* Pages per block (PG_PER_BLK) */
 	unsigned int	page_size;	/* Page size in bytes (PAGE_SZ) */
 	unsigned int	flash_width;	/* Width of Flash memory (DWIDTH_M) */
 	unsigned int	dfc_width;	/* Width of flash controller(DWIDTH_C) */
+	unsigned int	ecc_strength;   /* How strong ecc should be applied */
 	unsigned int	num_blocks;	/* Number of physical blocks in Flash */
 
 	struct pxa3xx_nand_timing *timing;	/* NAND Flash timing */
@@ -72,6 +74,8 @@ struct pxa3xx_nand_platform_data {
 	 * ensure nand cs don't assert when smc has the bus
 	 */
 #define FORCE_CS	(1 << 4)
+	/* whether use polling mode */
+#define POLLING		(1 << 5)
 	int	attr;
 
 	/* indicate how many chip selects will be used */

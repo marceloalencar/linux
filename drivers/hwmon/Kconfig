@@ -1393,6 +1393,7 @@ config SENSORS_LPS331AP
          If you say yes here you get support for the hardware
          monitoring functionality of the LPS331AP Barometer sensor.
          This driver support STMicroelectronics LPS331AP Barometer
+         sensor.Read pressures and temperatures output.
 
 if ACPI
 

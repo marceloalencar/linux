@@ -27,7 +27,11 @@
 #include <linux/socket.h>
 #include <linux/version.h>
 #include <linux/kthread.h>
+#ifdef CONFIG_HAS_EARLYSUSPEND
 #include <linux/earlysuspend.h>
+#endif
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 
 #include <media/v4l2-device.h>
 #include <media/v4l2-ioctl.h>
@@ -121,6 +125,7 @@ struct mrvl8xxx_device {
 	struct v4l2_device	v4l2_dev;
 	struct video_device	vdev;
 	struct mutex		lock;
+	struct mutex		o_r_lock;
 	struct socket		*sock;
 
 	struct task_struct	*thread;
@@ -141,6 +146,7 @@ struct mrvl8xxx_device {
 
 	atomic_t		usage;
 	unsigned long		intr_mask;
+	void	*private_data;
 };
 
 static struct mrvl8xxx_device mrvl8xxx_dev;
@@ -758,9 +764,12 @@ static int mrvl8xxx_fops_open(struct file *file)
 	struct mrvl8xxx_device *dev = &mrvl8xxx_dev;
 	int err = 0;
 
-	if (atomic_inc_return(&dev->usage) > 1)
-		return 0;
+	mutex_lock(&dev->o_r_lock);
 
+	if (atomic_inc_return(&dev->usage) > 1) {
+		mutex_unlock(&dev->o_r_lock);
+		return 0;
+	}
 #ifdef CONFIG_ANDROID_PARANOID_NETWORK
 	mrvl8xxx_setcaps(AID_NET_BT_ADMIN);
 	mrvl8xxx_setcaps(AID_NET_RAW);
@@ -776,6 +785,7 @@ static int mrvl8xxx_fops_open(struct file *file)
 
 	err = mrvl8xxx_hci_open_device(dev);
 	if (err < 0) {
+		mutex_unlock(&dev->o_r_lock);
 		printk(KERN_ERR "[fm] failed to open hci device!\n");
 		return err;
 	}
@@ -783,10 +793,12 @@ static int mrvl8xxx_fops_open(struct file *file)
 	dev->stop_thread = 0;
 	dev->thread = kthread_run(mrvl8xxx_thread, dev, "mrvlfm");
 	if (IS_ERR(dev->thread)) {
+		mutex_unlock(&dev->o_r_lock);
 		printk(KERN_ERR "[fm] mrvl8xxx_fops_open: fail to kthread_run\n");
 		return PTR_ERR(dev->thread);
 	}
 
+	mutex_unlock(&dev->o_r_lock);
 	return 0;
 }
 
@@ -794,8 +806,12 @@ static int mrvl8xxx_fops_release(struct file *file)
 {
 	struct mrvl8xxx_device *dev = &mrvl8xxx_dev;
 
-	if (atomic_dec_return(&dev->usage) > 0)
+	mutex_lock(&dev->o_r_lock);
+
+	if (atomic_dec_return(&dev->usage) > 0) {
+		mutex_unlock(&dev->o_r_lock);
 		return 0;
+	}
 
 	if (dev->thread) {
 		mrvl8xxx_hci_sendcmd_sync(dev,
@@ -828,6 +844,8 @@ static int mrvl8xxx_fops_release(struct file *file)
 		sock_release(dev->sock);
 		dev->sock = NULL;
 	}
+
+	mutex_unlock(&dev->o_r_lock);
 
 	printk(KERN_DEBUG "[fm] mrvl8xxx_fops_release exit......\n");
 	return 0;
@@ -938,14 +956,47 @@ static struct early_suspend mrvl8xxx_early_suspend_desc = {
 };
 #endif
 
-static int __init mrvl8xxx_init(void)
+#ifdef CONFIG_PM
+static int mrvl8xxx_fm_suspend(struct device *pltdev)
+{
+	struct mrvl8xxx_device *dev = &mrvl8xxx_dev;
+
+	/* disable all the fm events after early suspend */
+	printk(KERN_INFO "mrvl8xxx_fm_disable all events\n");
+	mrvl8xxx_hci_sendcmd_sync(dev, FM_OPCODE,
+		FM_SET_INT_MASK, 0x00000000, 4, DEFAULT_CMD_WAIT_TIME);
+
+	return 0;
+}
+
+static int mrvl8xxx_fm_resume(struct device *pltdev)
+{
+	struct mrvl8xxx_device *dev = &mrvl8xxx_dev;
+
+	/* re-enable the events after resume */
+	printk(KERN_INFO "mrvl8xxx_fm_enable events\n");
+	mrvl8xxx_hci_sendcmd_sync(dev, FM_OPCODE,
+		FM_SET_INT_MASK, dev->intr_mask, 4, DEFAULT_CMD_WAIT_TIME);
+
+	return 0;
+}
+
+static const struct dev_pm_ops mrvl8xxx_fm_pmops = {
+	SET_RUNTIME_PM_OPS(mrvl8xxx_fm_suspend, mrvl8xxx_fm_resume,
+			   NULL)
+};
+#endif
+
+static int mrvl8xxx_init(void)
 {
 	struct mrvl8xxx_device *mdev = &mrvl8xxx_dev;
 	struct v4l2_device *v4l2_dev = &mdev->v4l2_dev;
+	struct platform_device *pdev = mdev->private_data;
 	int res;
 
 	strlcpy(v4l2_dev->name, "mrvl8xxx", sizeof(v4l2_dev->name));
 	mutex_init(&mdev->lock);
+	mutex_init(&mdev->o_r_lock);
 	atomic_set(&mdev->usage, 0);
 
 	res = v4l2_device_register(NULL, v4l2_dev);
@@ -959,6 +1010,7 @@ static int __init mrvl8xxx_init(void)
 	mdev->vdev.fops = &mrvl8xxx_fops;
 	mdev->vdev.ioctl_ops = &mrvl8xxx_ioctl_ops;
 	mdev->vdev.release = video_device_release_empty;
+	mdev->vdev.parent = &pdev->dev;
 
 	if (video_register_device(&mdev->vdev, VFL_TYPE_RADIO, radio_nr) < 0) {
 		v4l2_device_unregister(v4l2_dev);
@@ -969,21 +1021,79 @@ static int __init mrvl8xxx_init(void)
 #ifdef CONFIG_HAS_EARLYSUSPEND
 	register_early_suspend(&mrvl8xxx_early_suspend_desc);
 #endif
+#ifdef CONFIG_PM
+	pm_runtime_enable(&pdev->dev);
+#endif
 
 	v4l2_info(v4l2_dev, "Mrvl FM Radio card driver v1.0.\n");
 	return 0;
 }
 
-static void __exit mrvl8xxx_exit(void)
+static void mrvl8xxx_exit(void)
 {
 	struct mrvl8xxx_device *mdev = &mrvl8xxx_dev;
+	struct platform_device *pdev = mdev->private_data;
 
 	video_unregister_device(&mdev->vdev);
 	v4l2_device_unregister(&mdev->v4l2_dev);
+#ifdef CONFIG_PM
+	pm_runtime_disable(&pdev->dev);
+#endif
 }
 
-module_init(mrvl8xxx_init);
-module_exit(mrvl8xxx_exit);
+static int mrvl8xxx_fm_probe(struct platform_device *pdev)
+{
+	struct mrvl8xxx_device *mdev = &mrvl8xxx_dev;
+
+	mdev->private_data = pdev;
+	return mrvl8xxx_init();
+}
+
+static int mrvl8xxx_fm_remove(struct platform_device *pdev)
+{
+	mrvl8xxx_exit();
+
+	return 0;
+}
+
+static struct platform_driver mrvl8xxx_fm_driver = {
+	.driver		= {
+		.name	= "mrvl8xxx_fm",
+		.owner	= THIS_MODULE,
+#ifdef CONFIG_PM
+		.pm	= &mrvl8xxx_fm_pmops,
+#endif
+	},
+	.probe		= mrvl8xxx_fm_probe,
+	.remove		= __devexit_p(mrvl8xxx_fm_remove),
+};
+
+
+static struct platform_device mrvl8xxx_fm_device = {
+	.name           = "mrvl8xxx_fm",
+	.id             = 0,
+};
+
+static int __init mrvl8xxx_register_device(void)
+{
+	int ret;
+
+	ret = platform_device_register(&mrvl8xxx_fm_device);
+	if (ret)
+		printk(KERN_ERR "[fm] Could not register virtual platform_device\n");
+
+	return ret;
+}
+
+static void __exit mrvl8xxx_unregister_device(void)
+{
+	platform_device_unregister(&mrvl8xxx_fm_device);
+}
+
+
+module_platform_driver(mrvl8xxx_fm_driver);
+module_init(mrvl8xxx_register_device);
+module_exit(mrvl8xxx_unregister_device);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Marvell FM radio driver");

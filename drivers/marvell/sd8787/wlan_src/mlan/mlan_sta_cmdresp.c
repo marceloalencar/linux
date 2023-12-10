@@ -153,6 +153,7 @@ wlan_ret_802_11_rssi_info(IN pmlan_private pmpriv,
 
 	/* Get current BSS info */
 	pbss_desc = &pmpriv->curr_bss_params.bss_descriptor;
+	pbss_desc->rssi = -pmpriv->bcn_rssi_avg;
 	tbl_idx =
 		wlan_find_ssid_in_list(pmpriv, &pbss_desc->ssid,
 				       pbss_desc->mac_address,
@@ -408,12 +409,10 @@ wlan_get_power_level(pmlan_private pmpriv, void *pdata_buf)
 		}
 		while (length) {
 			pg++;
-			if (max_power < pg->power_max) {
+			if (max_power < pg->power_max)
 				max_power = pg->power_max;
-			}
-			if (min_power > pg->power_min) {
+			if (min_power > pg->power_min)
 				min_power = pg->power_min;
-			}
 			length -= sizeof(Power_Group_t);
 		}
 		if (ppg_tlv->length > 0) {
@@ -1570,6 +1569,7 @@ wlan_ops_sta_process_cmdresp(IN t_void * priv,
 		ret = wlan_ret_802_11_associate(pmpriv, resp, pioctl_buf);
 		break;
 	case HostCmd_CMD_802_11_DEAUTHENTICATE:
+	case HostCmd_CMD_802_11_DISASSOCIATE:
 		ret = wlan_ret_802_11_deauthenticate(pmpriv, resp, pioctl_buf);
 		break;
 	case HostCmd_CMD_802_11_AD_HOC_START:
@@ -1692,9 +1692,6 @@ wlan_ops_sta_process_cmdresp(IN t_void * priv,
 		break;
 	case HostCmd_CMD_11N_CFG:
 		ret = wlan_ret_11n_cfg(pmpriv, resp, pioctl_buf);
-		break;
-	case HostCmd_CMD_TX_BF_CFG:
-		ret = wlan_ret_tx_bf_cfg(pmpriv, resp, pioctl_buf);
 		break;
 	case HostCmd_CMD_ECL_SYSTEM_CLOCK_CONFIG:
 		ret = wlan_ret_sysclock_cfg(pmpriv, resp, pioctl_buf);

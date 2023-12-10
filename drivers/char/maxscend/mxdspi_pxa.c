@@ -50,7 +50,10 @@
 #include <linux/platform_device.h>
 #include <linux/dma-mapping.h>
 
+#include <mach/dma.h>
+#include <mach/addr-map.h>
 #include "mxdchar.h"
+
 #ifdef CONFIG_MXDCMMB_DEBUG
 #define LOG_ERR(fmt, x...) pr_err(fmt, ##x)
 #define LOG_INFO(fmt, x...) pr_info(fmt, ##x)
@@ -178,7 +181,7 @@ static int chip_power_reset(struct cmmbspi_dev *cmmb_dev)
 		return -EIO;
 	}
 
-	/* reset chip twice, it may reset fail sometimes */
+	/* reset chip twice,work around to fix reset fail sometimes */
 	rst_loop = 1;		/* change to 1 for mxd device */
 	while (rst_loop--) {
 		/* reset cmmb, keep low for about 1ms */
@@ -263,7 +266,6 @@ static int chip_power_down(struct cmmbspi_dev *cmmb_dev)
 #endif
 }
 
-#if 0
 static void chip_cs_assert(struct cmmbspi_dev *cmmb_dev)
 {
 #ifdef DRIVER_HANDLE_GPIO
@@ -295,7 +297,6 @@ static void chip_cs_deassert(struct cmmbspi_dev *cmmb_dev)
 	pdata->cs_deassert();
 #endif
 }
-#endif
 
 /* -------------------------------------------------------------------- */
 /*
@@ -438,13 +439,10 @@ static int cmmb_spi_xfer(struct cmmbspi_dev *cmmb_dev,
 	int xfer_len, un_xfer;
 	xfer_len = (txlength >= rxlength) ? txlength : rxlength;
 
-#if 0
 	chip_cs_assert(cmmb_dev);
-#endif
 	un_xfer = chip_spi_xfer(cmmb_dev, txbuffer, rxbuffer, xfer_len);
-#if 0
 	chip_cs_deassert(cmmb_dev);
-#endif
+
 	return un_xfer;
 }
 
@@ -470,7 +468,7 @@ mxdspidev_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 	int un_xfer;
 	ssize_t xfer;
 
-	LOG_DEBUG("read buf:0x%p,len:%zd\n", buf, count);
+	LOG_DEBUG("read buf:0x%x,len:%d\n", (unsigned int)buf, count);
 	un_xfer = cmmb_spi_xfer(cmmb_dev, NULL, 0, buf, count);
 	xfer = count - un_xfer;
 
@@ -486,103 +484,58 @@ mxdspidev_write(struct file *filp, const char __user *buf,
 	int un_xfer;
 	ssize_t xfer;
 
-	LOG_DEBUG("write buf:0x%p,len:%zd\n", buf, count);
+	LOG_DEBUG("write buf:0x%x,len:%d\n", (unsigned int)buf, count);
 	un_xfer = cmmb_spi_xfer(cmmb_dev, buf, count, NULL, 0);
 	xfer = count - un_xfer;
 
 	return xfer;
 }
 
-static long do_mxdspidev_ioctl(struct file *filp, unsigned int cmd,
-					struct mxdchar_spi_t *spi_msg)
-{
-	int retval = -EIO;
-	int un_xfer;
-	struct cmmbspi_dev *cmmb_dev;
-
-	cmmb_dev = filp->private_data;
-	switch (cmd) {
-	case MXDSPI_IOC_RW:
-			LOG_DEBUG("MXDSPI_IOC_RW start\n");
-			un_xfer = cmmb_spi_xfer(cmmb_dev,
-					spi_msg->txbuffer, spi_msg->txlength,
-					spi_msg->rxbuffer, spi_msg->rxlength);
-			retval = un_xfer ? (-EBUSY) : 0;
-		break;
-
-	case MXDSPI_IOC_R:
-			LOG_DEBUG("MXDSPI_IOC_R start\n");
-			un_xfer = cmmb_spi_xfer(cmmb_dev, NULL, 0,
-				spi_msg->rxbuffer, spi_msg->rxlength);
-			retval = un_xfer ? (-EBUSY) : 0;
-		break;
-
-	case MXDSPI_IOC_W:
-			LOG_DEBUG("MXDSPI_IOC_W start\n");
-			un_xfer = cmmb_spi_xfer(cmmb_dev,
-				spi_msg->txbuffer, spi_msg->txlength, NULL, 0);
-			retval = un_xfer ? (-EBUSY) : 0;
-		break;
-	}
-
-	return retval;
-}
-
-
-
-
 static long
 mxdspidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	int retval = -EIO;
+	int un_xfer;
+	struct cmmbspi_dev *cmmb_dev;
 	struct mxdchar_spi_t spi_msg;
 
+	/* Check type and command number */
 	mutex_lock(&device_list_lock);	/* TODO:check wether the lock is OK */
+
+	cmmb_dev = filp->private_data;
 
 	switch (cmd) {
 	case MXDSPI_IOC_RW:
+		retval = copy_from_user((unsigned char *)&spi_msg,
+			(unsigned char *)arg, sizeof(struct mxdchar_spi_t));
+		if (retval == 0) {
+			LOG_DEBUG("MXDSPI_IOC_RW start\n");
+			un_xfer = cmmb_spi_xfer(cmmb_dev,
+					spi_msg.txbuffer, spi_msg.txlength,
+					spi_msg.rxbuffer, spi_msg.rxlength);
+			retval = un_xfer ? (-EBUSY) : 0;
+		}
+		break;
+
 	case MXDSPI_IOC_R:
+		retval = copy_from_user((unsigned char *)&spi_msg,
+			(unsigned char *)arg, sizeof(struct mxdchar_spi_t));
+		if (retval == 0) {
+			LOG_DEBUG("MXDSPI_IOC_R start\n");
+			un_xfer = cmmb_spi_xfer(cmmb_dev, NULL, 0,
+				spi_msg.rxbuffer, spi_msg.rxlength);
+			retval = un_xfer ? (-EBUSY) : 0;
+		}
+		break;
+
 	case MXDSPI_IOC_W:
 		retval = copy_from_user((unsigned char *)&spi_msg,
 			(unsigned char *)arg, sizeof(struct mxdchar_spi_t));
-		if (retval == 0)
-			retval = do_mxdspidev_ioctl(filp, cmd, &spi_msg);
-		break;
-
-	default:
-		LOG_INFO("MXDSPI_IOC cmd:%x not support\n", cmd);
-		break;
-	}
-
-	mutex_unlock(&device_list_lock);	/* TODO: Check it */
-
-	return retval;
-}
-
-static long
-compat_mxdspidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
-{
-	int retval = -EIO;
-	struct mxdchar_spi_t spi_msg;
-	struct compat_mxdchar_spi_t compat_spi_msg;
-
-	mutex_lock(&device_list_lock);	/* TODO:check wether the lock is OK */
-
-	switch (cmd) {
-	case COMPAT_MXDSPI_IOC_RW:
-	case COMPAT_MXDSPI_IOC_R:
-	case COMPAT_MXDSPI_IOC_W:
-		retval = copy_from_user((unsigned char *)&compat_spi_msg,
-		(unsigned char *)arg, sizeof(struct compat_mxdchar_spi_t));
 		if (retval == 0) {
-			spi_msg.txbuffer = (unsigned char *)(uintptr_t)
-				(compat_spi_msg.txbuffer);
-			spi_msg.rxbuffer = (unsigned char *)(uintptr_t)
-				(compat_spi_msg.rxbuffer);
-			spi_msg.txlength = compat_spi_msg.txlength;
-			spi_msg.rxlength = compat_spi_msg.rxlength;
-			cmd = MXDSPI_COMPAT_TO_NORM(cmd);
-			retval = do_mxdspidev_ioctl(filp, cmd, &spi_msg);
+			LOG_DEBUG("MXDSPI_IOC_W start\n");
+			un_xfer = cmmb_spi_xfer(cmmb_dev,
+				spi_msg.txbuffer, spi_msg.txlength, NULL, 0);
+			retval = un_xfer ? (-EBUSY) : 0;
 		}
 		break;
 
@@ -595,6 +548,7 @@ compat_mxdspidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	return retval;
 }
+
 static int mxdspidev_open(struct inode *inode, struct file *filp)
 {
 	struct cmmbspi_dev *cmmb_dev;
@@ -655,7 +609,7 @@ static int mxdspidev_release(struct inode *inode, struct file *filp)
 /*
  * Interrupt handler stuff
  */
-#if 0
+
 static irqreturn_t mxdspidev_irq(int irq, void *data)
 {
 	struct cmmbspi_dev *cmmb_dev = data;
@@ -665,7 +619,7 @@ static irqreturn_t mxdspidev_irq(int irq, void *data)
 	/*
 	 * Basic frame housekeeping.
 	 */
-	if (test_bit(frame, &cmmb_dev->irq_flag) && pr_info_ratelimited()) {
+	if (test_bit(frame, &cmmb_dev->irq_flag) && printk_ratelimit()) {
 		/* LOG_INFO("Frame overrun on %d, frames lost\n", frame); */
 		;
 	}
@@ -677,7 +631,6 @@ static irqreturn_t mxdspidev_irq(int irq, void *data)
 
 	return IRQ_HANDLED;
 }
-#endif
 
 static unsigned int mxdspidev_poll(struct file *filp,
 				   struct poll_table_struct *pt)
@@ -710,7 +663,6 @@ const struct file_operations mxdspidev_fops = {
 	.read = mxdspidev_read,
 	.poll = mxdspidev_poll,
 	.unlocked_ioctl = mxdspidev_ioctl,
-	.compat_ioctl = compat_mxdspidev_ioctl,
 	.open = mxdspidev_open,
 	.release = mxdspidev_release,
 };
@@ -731,27 +683,16 @@ static int mxdspidev_probe(struct spi_device *spi)
 	struct cmmbspi_dev *cmmb_dev;
 	int status;
 	unsigned long minor;
-#ifndef CONFIG_OF
 	struct cmmb_platform_data *pdata;
-#endif
 	int ret;
 
-#ifdef CONFIG_OF
-	if (of_property_read_u8(spi->dev.of_node, "bits_per_word",
-			&spi->bits_per_word))
-		spi->bits_per_word = MXD_SPI_BITS_PER_WORD;
-
-	if (of_property_read_u8(spi->dev.of_node, "mode",
-			&spi->mode))
-		spi->mode = 0;
-#else
-	spi->bits_per_word = MXD_SPI_BITS_PER_WORD;
 	pdata = spi->dev.platform_data;
 	if (!pdata) {
 		ret = -EINVAL;
 		goto out;
 	}
-#endif
+
+	spi->bits_per_word = MXD_SPI_BITS_PER_WORD;
 	ret = spi_setup(spi);
 	if (ret < 0)
 		goto out;
@@ -773,7 +714,6 @@ static int mxdspidev_probe(struct spi_device *spi)
 	init_waitqueue_head(&cmmb_dev->iowait);
 
 	/* Initialize chip control pins */
-#if 0
 #ifndef PIN_DEFINED_BY_DRIVE
 	if (pdata->gpio_defined) {
 		cmmb_dev->gpio_power = pdata->gpio_power;
@@ -781,7 +721,6 @@ static int mxdspidev_probe(struct spi_device *spi)
 		cmmb_dev->gpio_cs = pdata->gpio_cs;
 	} else
 #endif /* in case the pdata is not set outsize the dirver */
-#endif
 	{
 		cmmb_dev->gpio_power = POWER_PIN_NUM;
 		cmmb_dev->gpio_reset = RESET_PIN_NUM;
@@ -797,7 +736,6 @@ static int mxdspidev_probe(struct spi_device *spi)
 
 	/* Initialize the interrupt pin for chip */
 	cmmb_dev->irq = spi->irq;
-#if 0
 #if 1
 	irq_set_irq_type(cmmb_dev->irq, IRQ_TYPE_EDGE_FALLING);
 	/* IRQ_TYPE_EDGE_RISING*/
@@ -807,7 +745,6 @@ static int mxdspidev_probe(struct spi_device *spi)
 #else
 	ret = request_irq(cmmb_dev->irq, mxdspidev_irq,
 			  IRQF_TRIGGER_RISING, "CMMB Demodulator", cmmb_dev);
-#endif
 #endif
 	if (ret) {
 		LOG_ERR("CMMB request irq failed.\n");
@@ -831,7 +768,6 @@ static int mxdspidev_probe(struct spi_device *spi)
 		dev_dbg(&spi->dev, "no minor number available!\n");
 		status = -ENODEV;
 	}
-
 	if (status == 0) {
 		set_bit(minor, minors);
 		list_add(&cmmb_dev->device_entry, &device_list);
@@ -847,9 +783,7 @@ static int mxdspidev_probe(struct spi_device *spi)
 	return status;
 
 out_creat_cdev:
-#if 0
 	free_irq(spi->irq, cmmb_dev);
-#endif
 out_request_irq:
 	chip_free_dma_bufs(cmmb_dev);
 out_alloc_dma:
@@ -874,9 +808,7 @@ static int mxdspidev_remove(struct spi_device *spi)
 	list_del(&cmmb_dev->device_entry);
 	device_destroy(mxdspidev_class, cmmb_dev->devt);
 	clear_bit(MINOR(cmmb_dev->devt), minors);
-#if 0
 	free_irq(cmmb_dev->irq, cmmb_dev);
-#endif
 	chip_free_dma_bufs(cmmb_dev);
 	kfree(cmmb_dev);
 	mutex_unlock(&device_list_lock);
@@ -884,20 +816,13 @@ static int mxdspidev_remove(struct spi_device *spi)
 	return 0;
 }
 
-static struct of_device_id mxdspi_pxa_dt_ids[] = {
-	{ .compatible = "maxscend,cmmb", NULL },
-	{}
-};
-MODULE_DEVICE_TABLE(of, mxdspi_pxa_dt_ids);
-
 static struct spi_driver mxdspidev_spi = {
 	.driver = {
 		   .name = DRIVER_NAME,
 		   .owner = THIS_MODULE,
-		   .of_match_table = mxdspi_pxa_dt_ids,
 		   },
 	.probe = mxdspidev_probe,
-	.remove = mxdspidev_remove,
+	.remove = __devexit_p(mxdspidev_remove),
 
 	/* NOTE:  suspend/resume methods are not necessary here.
 	 * We don't do anything except pass the requests to/from
@@ -917,7 +842,6 @@ static int __init mxdspidev_init(void)
 	 * the driver which manages those device numbers.
 	 */
 	BUILD_BUG_ON(N_SPI_MINORS > 256);
-
 	LOG_DEBUG("mxdspidev_init\n");
 
 	status = register_chrdev(mxdspi_major, "spi", &mxdspidev_fops);
@@ -951,5 +875,5 @@ static void __exit mxdspidev_exit(void)
 module_exit(mxdspidev_exit);
 
 MODULE_AUTHOR("Jialing Fu");
-MODULE_DESCRIPTION("SPI IF for Maxscend CMMB module");
+MODULE_DESCRIPTION("SPI IF for Maxsecend CMMB module");
 MODULE_LICENSE("GPL");

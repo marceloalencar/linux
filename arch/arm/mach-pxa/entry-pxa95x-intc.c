@@ -12,6 +12,7 @@
 
 #include <mach/regs-intc.h>
 #include <asm/irq.h>
+#include <linux/io.h>
 
 /* bit31 of ICHP - valid IRQ */
 #define ICHP_VALID_IRQ   0x80000000
@@ -30,4 +31,3 @@ void pxa95x_handle_irq_intc(struct pt_regs * regs)
 		asm_do_IRQ(irqnr, regs);
 	}
 }
-
