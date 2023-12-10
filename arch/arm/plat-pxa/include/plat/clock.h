@@ -9,8 +9,8 @@
  *  published by the Free Software Foundation.
  */
 
-#ifndef __MACH_PXA_CLOCK_H
-#define __MACH_PXA_CLOCK_H
+#ifndef __PLAT_PXA_CLOCK_H
+#define __PLAT_PXA_CLOCK_H
 
 #include <linux/list.h>
 #include <linux/mutex.h>
@@ -51,6 +51,7 @@ struct clk {
 	/* node for master clocks list */
 	struct list_head node;
 	struct clk_lookup lookup;
+	struct dvfs *dvfs;
 
 	bool cansleep;
 	bool dynamic_change;
@@ -66,7 +67,7 @@ struct clk {
 	const struct clk_mux_sel *inputs;
 
 	struct {
-		u32 reg;
+		void __iomem *reg;
 		u32 reg_shift;
 		u32 reg_mask;
 	} reg_data[REG_TYPE_NUM][REG_CONTROL_NUM];
@@ -90,11 +91,22 @@ struct clk {
 	int fnclksel;
 	/* value for clock enable (APMU) */
 	uint32_t enable_val;
+#ifdef CONFIG_DEBUG_FS
+	struct dentry		*dent;	/* For visible tree hierarchy */
+#endif
+	bool is_combined_fc;	/* whether combine fc with other clocks */
 };
 
 void clk_init(struct clk *clk);
 int clk_reparent(struct clk *c, struct clk *parent);
 void clk_set_cansleep(struct clk *c);
 unsigned long clk_get_rate_locked(struct clk *c);
+struct clk *get_clock_by_name(const char *name);
+extern int enable_voltage_based_dvfm;
+
+static inline bool clk_is_dvfs(struct clk *c)
+{
+	return (c->dvfs != NULL);
+}
 
 #endif

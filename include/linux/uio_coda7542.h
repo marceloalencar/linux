@@ -43,4 +43,7 @@
 #define VPU_CODEC_TYPEID_DEC_RV	0x400000
 #define VPU_CODEC_TYPEID_DEC_DIV3	0x800000
 
+
+extern void coda7542_power_switch(int on);
+
 #endif /* _UIO_CODA7542_H_ */

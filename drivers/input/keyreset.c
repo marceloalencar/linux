@@ -91,8 +91,7 @@ static void keyreset_event(struct input_handle *handle, unsigned int type,
 		state->restart_disabled = 1;
 		if (state->need_panic) {
 			panic("Kernel Panic trigger by keyboard!!!\n");
-			while (1)
-				;
+			while(1);
 		}
 		if (restart_requested)
 			panic("keyboard reset failed, %d", restart_requested);

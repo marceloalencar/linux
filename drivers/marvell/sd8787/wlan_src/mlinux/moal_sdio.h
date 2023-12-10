@@ -49,11 +49,11 @@ Change log:
 #define FIXED_ADDRESS	0
 #endif
 
+#define DEFAULT_FW_NAME	"mrvl/sd8777_uapsta.bin"
+#define DEFAULT_FW_NAME_8787 "mrvl/sd8787_uapsta.bin"
+
 #ifdef STA_SUPPORT
 /** Default firmware name */
-
-#define DEFAULT_FW_NAME	"mrvl/sd8797_uapsta.bin"
-#define DEFAULT_FW_NAME_8782 "mrvl/sd8782_uapsta.bin"
 
 #ifndef DEFAULT_FW_NAME
 #define DEFAULT_FW_NAME ""
@@ -63,8 +63,8 @@ Change log:
 #ifdef UAP_SUPPORT
 /** Default firmware name */
 
-#define DEFAULT_AP_FW_NAME "mrvl/sd8797_uapsta.bin"
-#define DEFAULT_AP_FW_NAME_8782 "mrvl/sd8782_uapsta.bin"
+#define DEFAULT_AP_FW_NAME "mrvl/sd8777_uapsta.bin"
+#define DEFAULT_AP_FW_NAME_8787 "mrvl/sd8787_uapsta.bin"
 
 #ifndef DEFAULT_AP_FW_NAME
 #define DEFAULT_AP_FW_NAME ""
@@ -73,8 +73,8 @@ Change log:
 
 /** Default firmaware name */
 
-#define DEFAULT_AP_STA_FW_NAME "mrvl/sd8797_uapsta.bin"
-#define DEFAULT_AP_STA_FW_NAME_8782 "mrvl/sd8782_uapsta.bin"
+#define DEFAULT_AP_STA_FW_NAME "mrvl/sd8777_uapsta.bin"
+#define DEFAULT_AP_STA_FW_NAME_8787 "mrvl/sd8787_uapsta.bin"
 
 #ifndef DEFAULT_AP_STA_FW_NAME
 #define DEFAULT_AP_STA_FW_NAME ""

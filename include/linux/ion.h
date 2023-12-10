@@ -222,6 +222,10 @@ int ion_share_dma_buf(struct ion_client *client, struct ion_handle *handle);
  */
 struct ion_handle *ion_import_dma_buf(struct ion_client *client, int fd);
 
+bool ion_handle_validate(struct ion_client *client, struct ion_handle *handle);
+
+struct vm_area_struct *pxa_ion_find_vma(struct ion_buffer *buffer);
+
 #endif /* __KERNEL__ */
 
 /**
@@ -343,7 +347,8 @@ struct ion_custom_data {
  * If necessary should be used after touching a cached buffer from the cpu,
  * this will make the buffer in memory coherent.
  */
-#define ION_IOC_SYNC		_IOWR(ION_IOC_MAGIC, 7, struct ion_fd_data)
+struct ion_pxa_cache_region;
+#define ION_IOC_SYNC		_IOWR(ION_IOC_MAGIC, 7, struct ion_pxa_cache_region)
 
 /**
  * DOC: ION_IOC_CUSTOM - call architecture specific ion ioctl

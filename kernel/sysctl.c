@@ -772,6 +772,17 @@ static struct ctl_table kern_table[] = {
 		.extra1		= &zero,
 		.extra2		= &one,
 	},
+#if defined(CONFIG_SMP_HARDLOCKUP_DETECTOR)
+	{
+		.procname	= "hardlockup_enable",
+		.data		= &hardlockup_enable,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_hardlockup,
+		.extra1		= &zero,
+		.extra2		= &one,
+	},
+#endif
 #endif
 #if defined(CONFIG_X86_LOCAL_APIC) && defined(CONFIG_X86)
 	{
@@ -1373,6 +1384,17 @@ static struct ctl_table vm_table[] = {
 		.extra2		= &one,
 	},
 #endif
+#ifdef CONFIG_CMA
+	{
+		.procname	= "cma_balance_ratio",
+		.data		= &cma_balance_ratio,
+		.maxlen		= sizeof(cma_balance_ratio),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &zero,
+		.extra2		= &one_hundred,
+	},
+#endif
 	{ }
 };
 
@@ -1551,17 +1573,6 @@ static struct ctl_table debug_table[] = {
 		.proc_handler	= proc_kprobes_optimization_handler,
 		.extra1		= &zero,
 		.extra2		= &one,
-	},
-#endif
-#ifdef CONFIG_CMA
-	{
-		.procname	= "cma_balance_ratio",
-		.data		= &cma_balance_ratio,
-		.maxlen		= sizeof(cma_balance_ratio),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= &zero,
-		.extra2		= &one_hundred,
 	},
 #endif
 	{ }

@@ -18,6 +18,7 @@
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/idr.h>
+#include <linux/regmap.h>
 #include <linux/regulator/fan53555.h>
 
 /* Voltage setting */
@@ -47,15 +48,17 @@
 
 #define FAN53555_SLEEP_VOL	1050000	/* Default sleep output voltage: uV */
 
+#define FAN53555_NVOLTAGES	64	/* Numbers of voltages */
+
 struct fan53555_device_info {
-	struct i2c_client *client;
-	struct mutex io_lock;
+	struct regmap *regmap;
+	struct device *dev;
 	struct regulator_desc desc;
 	struct regulator_dev *rdev;
 	struct regulator_init_data *regulator;
 	/* Voltage setting register */
-	u8 vol_reg;
-	u8 sleep_reg;
+	unsigned int vol_reg;
+	unsigned int sleep_reg;
 	/* IC Type and Rev */
 	int chip_id;
 	int chip_rev;
@@ -74,81 +77,28 @@ struct fan53555_device_info {
 static DEFINE_IDR(regulator_id);
 static DEFINE_MUTEX(regulator_mutex);
 
-static inline int fan53555_read_device(struct i2c_client *client,
-				      u8 reg, int bytes, void *dest)
-{
-	u8 data;
-	int ret;
-
-	data = reg;
-	ret = i2c_master_send(client, &data, 1);
-	if (ret < 0)
-		return ret;
-	ret = i2c_master_recv(client, dest, bytes);
-	if (ret < 0)
-		return ret;
-	return 0;
-}
-
-static inline int fan53555_write_device(struct i2c_client *client,
-				       u8 reg, int bytes, void *src)
-{
-	u8 buf[bytes + 1];
-	int ret;
-
-	buf[0] = reg;
-	memcpy(&buf[1], src, bytes);
-
-	ret = i2c_master_send(client, buf, bytes + 1);
-	if (ret < 0)
-		return ret;
-	return 0;
-}
-
-static int fan53555_reg_read(struct i2c_client *client, u8 reg)
-{
-	struct fan53555_device_info *di = i2c_get_clientdata(client);
-	u8 data;
-	int ret;
-
-	mutex_lock(&di->io_lock);
-	ret = fan53555_read_device(client, reg, 1, &data);
-	mutex_unlock(&di->io_lock);
-
-	if (ret < 0)
-		return ret;
-	return (int)data;
-}
-
-static int fan53555_set_bits(struct i2c_client *client, u8 reg,
-			    u8 mask, u8 data)
-{
-	struct fan53555_device_info *di = i2c_get_clientdata(client);
-	u8 value;
-	int ret;
-
-	mutex_lock(&di->io_lock);
-	ret = fan53555_read_device(client, reg, 1, &value);
-	if (ret < 0)
-		goto out;
-	value &= ~mask;
-	value |= data;
-	ret = fan53555_write_device(client, reg, 1, &value);
-out:
-	mutex_unlock(&di->io_lock);
-	return ret;
-}
-
 /* IC Type */
 static int fan53555_get_chip_id(struct fan53555_device_info *di)
 {
-	return fan53555_reg_read(di->client, FAN53555_ID1) & DIE_ID;
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(di->regmap, FAN53555_ID1, &val);
+	if (ret < 0)
+		return ret;
+	return val & DIE_ID;
 }
 
 /* IC mask revision */
 static int fan53555_get_chip_rev(struct fan53555_device_info *di)
 {
-	return fan53555_reg_read(di->client, FAN53555_ID2) & DIE_REV;
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(di->regmap, FAN53555_ID2, &val);
+	if (ret < 0)
+		return ret;
+	return val & DIE_REV;
 }
 
 static int check_range(struct fan53555_device_info *di, int min_uV, int max_uV)
@@ -181,7 +131,7 @@ static int choose_voltage(struct fan53555_device_info *di,
 		data = (min_uV - di->vsel_min) / 12826;
 		break;
 	default:
-		dev_err(&di->client->dev,
+		dev_err(di->dev,
 			"Chip ID[%d]\n not supported!\n", di->chip_id);
 		return -EINVAL;
 	}
@@ -204,7 +154,7 @@ static int fan53555_list_voltage(struct regulator_dev *rdev, unsigned selector)
 		vol = (di->vsel_min + selector * 12826);
 		break;
 	default:
-		dev_err(&di->client->dev,
+		dev_err(di->dev,
 			"Chip ID[%d]\n not supported!\n", di->chip_id);
 		return -EINVAL;
 	}
@@ -215,11 +165,11 @@ static int fan53555_set_voltage(struct regulator_dev *rdev,
 				int min_uV, int max_uV, unsigned *selector)
 {
 	struct fan53555_device_info *di = rdev_get_drvdata(rdev);
-	u8 data, mask;
+	unsigned int data, mask;
 	int ret = 0;
 
 	if (check_range(di, min_uV, max_uV)) {
-		dev_err(&di->client->dev,
+		dev_err(di->dev,
 			"invalid voltage range (%d, %d) uV\n", min_uV, max_uV);
 		return -EINVAL;
 	}
@@ -230,19 +180,19 @@ static int fan53555_set_voltage(struct regulator_dev *rdev,
 	mask = VSEL_NSEL_MASK;
 	*selector = data;
 
-	return fan53555_set_bits(di->client, di->vol_reg, mask, data);
+	return regmap_update_bits(di->regmap, di->vol_reg, mask, data);
 }
 
 static int fan53555_get_voltage(struct regulator_dev *rdev)
 {
 	struct fan53555_device_info *di = rdev_get_drvdata(rdev);
-	u8 data;
+	unsigned int data;
 	int ret;
 
-	ret = fan53555_reg_read(di->client, di->vol_reg);
+	ret = regmap_read(di->regmap, di->vol_reg, &data);
 	if (ret < 0)
 		return ret;
-	data = (u8)ret & VSEL_NSEL_MASK;
+	data = data & VSEL_NSEL_MASK;
 
 	return fan53555_list_voltage(rdev, data);
 }
@@ -251,7 +201,7 @@ static int fan53555_enable(struct regulator_dev *rdev)
 {
 	struct fan53555_device_info *di = rdev_get_drvdata(rdev);
 
-	return fan53555_set_bits(di->client, di->vol_reg,
+	return regmap_update_bits(di->regmap, di->vol_reg,
 				VSEL_BUCK_EN, VSEL_BUCK_EN);
 }
 
@@ -259,14 +209,19 @@ static int fan53555_disable(struct regulator_dev *rdev)
 {
 	struct fan53555_device_info *di = rdev_get_drvdata(rdev);
 
-	return fan53555_set_bits(di->client, di->vol_reg, VSEL_BUCK_EN, 0);
+	return regmap_update_bits(di->regmap, di->vol_reg, VSEL_BUCK_EN, 0);
 }
 
 static int fan53555_is_enabled(struct regulator_dev *rdev)
 {
 	struct fan53555_device_info *di = rdev_get_drvdata(rdev);
+	unsigned int val;
+	int ret;
 
-	return fan53555_reg_read(di->client, di->vol_reg) & VSEL_BUCK_EN;
+	ret  = regmap_read(di->regmap, di->vol_reg, &val);
+	if (ret < 0)
+		return ret;
+	return val & VSEL_BUCK_EN;
 }
 
 static int fan53555_set_mode(struct regulator_dev *rdev, unsigned int mode)
@@ -275,11 +230,11 @@ static int fan53555_set_mode(struct regulator_dev *rdev, unsigned int mode)
 
 	switch (mode) {
 	case REGULATOR_MODE_FAST:
-		fan53555_set_bits(di->client, di->vol_reg,
+		regmap_update_bits(di->regmap, di->vol_reg,
 				VSEL_MODE, VSEL_MODE);
 		break;
 	case REGULATOR_MODE_NORMAL:
-		fan53555_set_bits(di->client, di->vol_reg, VSEL_MODE, 0);
+		regmap_update_bits(di->regmap, di->vol_reg, VSEL_MODE, 0);
 		break;
 	default:
 		return -EINVAL;
@@ -290,12 +245,16 @@ static int fan53555_set_mode(struct regulator_dev *rdev, unsigned int mode)
 static unsigned int fan53555_get_mode(struct regulator_dev *rdev)
 {
 	struct fan53555_device_info *di = rdev_get_drvdata(rdev);
+	unsigned int val;
 	int ret = 0;
 
-	ret = fan53555_reg_read(di->client, di->vol_reg);
-	if (ret & VSEL_MODE)
+	ret = regmap_read(di->regmap, di->vol_reg, &val);
+	if (ret < 0)
+		return ret;
+	if (val & VSEL_MODE)
 		return REGULATOR_MODE_FAST;
-	return REGULATOR_MODE_NORMAL;
+	else
+		return REGULATOR_MODE_NORMAL;
 }
 
 static struct regulator_ops fan53555_regulator_ops = {
@@ -312,7 +271,7 @@ static struct regulator_ops fan53555_regulator_ops = {
 static int fan53555_vol_init(struct fan53555_device_info *di,
 				struct fan53555_platform_data *pdata)
 {
-	u8 data, mask;
+	unsigned int data, mask;
 	int ret = 0;
 	/* Setup voltage control register */
 	if (pdata->sleep_vsel_id == FAN53555_VSEL_ID_0) {
@@ -337,7 +296,7 @@ static int fan53555_vol_init(struct fan53555_device_info *di,
 		di->vsel_max = 1411000;
 		break;
 	default:
-		dev_err(&di->client->dev,
+		dev_err(di->dev,
 			"Chip ID[%d]\n not supported!\n", di->chip_id);
 		return -EINVAL;
 	}
@@ -351,7 +310,7 @@ static int fan53555_vol_init(struct fan53555_device_info *di,
 		return ret;
 	data = ret;
 	mask = VSEL_NSEL_MASK;
-	ret = fan53555_set_bits(di->client, di->sleep_reg, mask, data);
+	ret = regmap_update_bits(di->regmap, di->sleep_reg, mask, data);
 
 	return ret;
 }
@@ -359,7 +318,7 @@ static int fan53555_vol_init(struct fan53555_device_info *di,
 static int fan53555_set_slew_rate(struct fan53555_device_info *di,
 				struct fan53555_platform_data *pdata)
 {
-	u8 reg, data, mask;
+	unsigned int reg, data, mask;
 
 	if (pdata->slew_rate & 0x7)
 		di->slew_rate = pdata->slew_rate;
@@ -368,7 +327,7 @@ static int fan53555_set_slew_rate(struct fan53555_device_info *di,
 	reg = FAN53555_CONTROL;
 	data = di->slew_rate << CTL_SLEW_SHIFT;
 	mask = CTL_SLEW_MASK;
-	return fan53555_set_bits(di->client, reg, mask, data);
+	return regmap_update_bits(di->regmap, reg, mask, data);
 }
 
 static int fan53555_device_setup(struct fan53555_device_info *di,
@@ -382,7 +341,7 @@ static int fan53555_device_setup(struct fan53555_device_info *di,
 	/* Init voltage settings */
 	ret = fan53555_vol_init(di, pdata);
 	if (ret < 0)
-		dev_err(&di->client->dev, "Failed to init voltage!\n");
+		dev_err(di->dev, "Failed to init voltage!\n");
 	return ret;
 }
 
@@ -423,21 +382,41 @@ static int regs_show(struct device *dev, struct device_attribute *attr,
 {
 	struct i2c_client *client = to_i2c_client(dev);
 	struct fan53555_device_info *di = i2c_get_clientdata(client);
-	int ret = 0;
+	unsigned int val;
+	int cnt = 0, ret;
 
-	ret += sprintf(buf + ret, "VSEL0:   0x%x\n",
-			fan53555_reg_read(di->client, FAN53555_VSEL0));
-	ret += sprintf(buf + ret, "VSEL1:   0x%x\n",
-			fan53555_reg_read(di->client, FAN53555_VSEL1));
-	ret += sprintf(buf + ret, "CONTROL: 0x%x\n",
-			fan53555_reg_read(di->client, FAN53555_CONTROL));
-	ret += sprintf(buf + ret, "ID1:     0x%x\n",
-			fan53555_reg_read(di->client, FAN53555_ID1));
-	ret += sprintf(buf + ret, "ID2:     0x%x\n",
-			fan53555_reg_read(di->client, FAN53555_ID2));
-	ret += sprintf(buf + ret, "MONITOR: 0x%x\n",
-			fan53555_reg_read(di->client, FAN53555_MONITOR));
-	return ret;
+	/* VSEL0 */
+	ret = regmap_read(di->regmap, FAN53555_VSEL0, &val);
+	if (ret < 0)
+		return ret;
+	cnt += sprintf(buf + cnt, "VSEL0:   0x%02x\n", val);
+	/* VSEL1 */
+	ret = regmap_read(di->regmap, FAN53555_VSEL1, &val);
+	if (ret < 0)
+		return ret;
+	cnt += sprintf(buf + cnt, "VSEL1:   0x%02x\n", val);
+	/* CONTROL */
+	ret = regmap_read(di->regmap, FAN53555_CONTROL, &val);
+	if (ret < 0)
+		return ret;
+	cnt += sprintf(buf + cnt, "CONTROL: 0x%02x\n", val);
+	/* ID1 */
+	ret = regmap_read(di->regmap, FAN53555_ID1, &val);
+	if (ret < 0)
+		return ret;
+	cnt += sprintf(buf + cnt, "ID1:     0x%02x\n", val);
+	/* ID2 */
+	ret = regmap_read(di->regmap, FAN53555_ID2, &val);
+	if (ret < 0)
+		return ret;
+	cnt += sprintf(buf + cnt, "ID2:     0x%02x\n", val);
+	/* MONITOR */
+	ret = regmap_read(di->regmap, FAN53555_MONITOR, &val);
+	if (ret < 0)
+		return ret;
+	cnt += sprintf(buf + cnt, "MONITOR: 0x%x\n", val);
+
+	return cnt;
 }
 
 static DEVICE_ATTR(regs, S_IRUGO | S_IWUSR, regs_show, NULL);
@@ -461,16 +440,21 @@ static int fan53555_regulator_register(struct fan53555_device_info *di,
 	rdesc->id = num;
 	rdesc->ops = &fan53555_regulator_ops;
 	rdesc->type = REGULATOR_VOLTAGE;
-	rdesc->n_voltages = 1 << 6; /* 0x3F(63) */
+	rdesc->n_voltages = FAN53555_NVOLTAGES;
 	rdesc->owner = THIS_MODULE;
 
-	di->rdev = regulator_register(&di->desc, &di->client->dev,
-					di->regulator, di);
+	di->rdev = regulator_register(&di->desc, di->dev,
+					di->regulator, di, NULL);
 	if (IS_ERR(di->rdev))
 		return PTR_ERR(di->rdev);
 	return 0;
 
 }
+
+static struct regmap_config fan53555_regmap_config = {
+	.reg_bits = 8,
+	.val_bits = 8,
+};
 
 static int __devinit fan53555_regulator_probe(struct i2c_client *client,
 				const struct i2c_device_id *id)
@@ -482,18 +466,23 @@ static int __devinit fan53555_regulator_probe(struct i2c_client *client,
 
 	pdata = client->dev.platform_data;
 	if (!pdata || !pdata->regulator) {
-		dev_err(&client->dev, "missing platform data\n");
+		dev_err(&client->dev, "Missing platform data\n");
 		return -EINVAL;
 	}
 
-	di = kzalloc(sizeof(*di), GFP_KERNEL);
+	di = devm_kzalloc(&client->dev, sizeof(*di), GFP_KERNEL);
 	if (!di) {
-		dev_err(&client->dev, "failed to allocate device info data\n");
+		dev_err(&client->dev, "Failed to allocate device info data\n");
 		return -ENOMEM;
 	}
-	di->client = client;
+	di->regmap = regmap_init_i2c(client, &fan53555_regmap_config);
+	if (IS_ERR(di->regmap)) {
+		ret = PTR_ERR(di->regmap);
+		dev_err(&client->dev, "Failed to allocate regmap\n");
+		goto err_regmap;
+	}
+	di->dev = &client->dev;
 	di->regulator = pdata->regulator;
-	mutex_init(&di->io_lock);
 	i2c_set_clientdata(client, di);
 	/* Get a new ID for the new device */
 	ret = idr_pre_get(&regulator_id, GFP_KERNEL);
@@ -525,7 +514,7 @@ static int __devinit fan53555_regulator_probe(struct i2c_client *client,
 		ret = -ENODEV;
 		goto err_get_chip_rev;
 	}
-	dev_info(&client->dev, "FAN5355 Option[%d] Rev[%d] Detected!\n",
+	dev_info(&client->dev, "FAN53555 Option[%d] Rev[%d] Detected!\n",
 				di->chip_id, di->chip_rev);
 	/* Device init */
 	ret = fan53555_device_setup(di, pdata);
@@ -545,7 +534,6 @@ static int __devinit fan53555_regulator_probe(struct i2c_client *client,
 		dev_err(&client->dev, "Failed to create sysfs group!\n");
 		goto err_create_sysfs;
 	}
-	dev_info(&client->dev, "regulator is enabled!\n");
 	return 0;
 
 err_create_sysfs:
@@ -558,9 +546,11 @@ err_get_chip_id:
 	mutex_lock(&regulator_mutex);
 	idr_remove(&regulator_id, num);
 	mutex_unlock(&regulator_mutex);
-err_idr_pre_get:
 err_idr_get_new:
-	kfree(di);
+err_idr_pre_get:
+	regmap_exit(di->regmap);
+err_regmap:
+	devm_kfree(di->dev, di);
 	return ret;
 }
 
@@ -576,7 +566,8 @@ static int __devexit fan53555_regulator_remove(struct i2c_client *client)
 	idr_remove(&regulator_id, di->desc.id);
 	mutex_unlock(&regulator_mutex);
 
-	kfree(di);
+	regmap_exit(di->regmap);
+	devm_kfree(di->dev, di);
 	return 0;
 }
 

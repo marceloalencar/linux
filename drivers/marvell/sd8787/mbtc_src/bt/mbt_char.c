@@ -197,12 +197,22 @@ ssize_t
 chardev_write(struct file * filp, const char *buf, size_t count, loff_t * f_pos)
 {
 	int nwrite = 0;
-	struct sk_buff *skb;
-	struct char_dev *dev = (struct char_dev *)filp->private_data;
-	struct m_dev *m_dev = dev->m_dev;
+	struct sk_buff *skb = NULL;
+	struct char_dev *dev = NULL;
+	struct m_dev *m_dev = NULL;
+
+	if (!filp || !buf || !f_pos)
+		return -ENXIO;
+
+	dev = (struct char_dev *)filp->private_data;
+	if (dev == NULL)
+		return -ENXIO;
+
+	m_dev = dev->m_dev;
+
 	ENTER();
 
-	if (!dev || !dev->m_dev) {
+	if (!dev->m_dev) {
 		LEAVE();
 		return -ENXIO;
 	}
@@ -257,14 +267,23 @@ exit:
 ssize_t
 chardev_read(struct file * filp, char *buf, size_t count, loff_t * f_pos)
 {
-	struct char_dev *dev = (struct char_dev *)filp->private_data;
-	struct m_dev *m_dev = dev->m_dev;
+	struct char_dev *dev = NULL;
+	struct m_dev *m_dev = NULL;
 	DECLARE_WAITQUEUE(wait, current);
 	ssize_t ret = 0;
 	struct sk_buff *skb = NULL;
 
+	if (!filp || !buf || !f_pos)
+		return -ENXIO;
+
+	dev = (struct char_dev *)filp->private_data;
+	if (dev == NULL)
+		return -ENXIO;
+
+	m_dev = dev->m_dev;
+	
 	ENTER();
-	if (!dev || !dev->m_dev) {
+	if (!dev->m_dev) {
 		LEAVE();
 		return -ENXIO;
 	}
@@ -372,9 +391,6 @@ chardev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case MBTCHAR_IOCTL_QUERY_TYPE:
 		m_dev->query(m_dev, arg);
 		break;
-	case MBTCHAR_IOCTL_POWER_OFF:
-		m_dev->poweroff(m_dev);
-		break;
 	default:
 		break;
 	}
@@ -395,9 +411,24 @@ chardev_open(struct inode *inode, struct file *filp)
 	int ret = 0;
 	struct char_dev *dev = NULL;
 	struct m_dev *m_dev = NULL;
+	struct char_dev *cdev = NULL;
+	struct list_head *p = NULL;
 	ENTER();
 
-	dev = container_of(inode->i_cdev, struct char_dev, cdev);
+	//dev = container_of(inode->i_cdev, struct char_dev, cdev);
+	list_for_each(p, &char_dev_list) {
+		cdev = list_entry(p, struct char_dev, list);
+		if (mbtchar_major == MAJOR(inode->i_cdev->dev) && cdev->minor == MINOR(inode->i_cdev->dev)){
+			dev = cdev;
+			break;
+		}
+	}
+	if(!dev){
+		PRINTM(ERROR, "cannot find dev from inode\n");
+		LEAVE();
+		return -ENXIO;
+	}
+	
 	if (!chardev_get(dev)) {
 		LEAVE();
 		return -ENXIO;
@@ -530,11 +561,12 @@ register_char_dev(struct char_dev *dev, struct class *char_class,
 		/* Store the allocated dev major # */
 		mbtchar_major = MAJOR(dev_num);
 	}
-	cdev_init(&dev->cdev, &chardev_fops);
-	dev->cdev.owner = chardev_fops.owner;
+	dev->cdev = cdev_alloc();
+	dev->cdev->ops = &chardev_fops;
+	dev->cdev->owner = chardev_fops.owner;
 	dev_num = MKDEV(mbtchar_major, dev->minor);
 
-	if (cdev_add(&dev->cdev, dev_num, 1)) {
+	if (cdev_add(dev->cdev, dev_num, 1)) {
 		PRINTM(ERROR, "chardev: cdev_add failed\n");
 		ret = -EFAULT;
 		goto free_cdev_region;
@@ -604,7 +636,7 @@ unregister_char_dev(struct char_dev *dev, struct class *char_class,
 {
 	ENTER();
 	device_destroy(char_class, MKDEV(mbtchar_major, dev->minor));
-	cdev_del(&dev->cdev);
+	cdev_del(dev->cdev);
 	unregister_chrdev_region(MKDEV(mbtchar_major, dev->minor), 1);
 	PRINTM(INFO, "unregister char dev=%s\n", dev_name);
 

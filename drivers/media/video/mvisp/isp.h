@@ -37,6 +37,7 @@
 #include "ispccic.h"
 #include "ispdma.h"
 
+#define MHZ					1000000
 /* Convert from isp modules to isp device */
 #define to_mvisp_device(ptr_module) \
 	container_of(ptr_module, struct mvisp_device, mvisp_##ptr_module)
@@ -47,99 +48,65 @@
 #define v4l2_dev_to_mvisp_device(dev) \
 	container_of(dev, struct mvisp_device, v4l2_dev)
 
-enum mvisp_clock_type {
-	ISP_CLK_DXO_ISP = 0,
-	ISP_CLK_DXO_CCIC,
-	ISP_CLK_DXO_MAX,
+struct pad_formats {
+	enum v4l2_mbus_pixelcode mbusfmt;
+	enum v4l2_colorspace colorspace;
 };
 
 enum mvisp_mem_resources {
 	ISP_IOMEM_ISPDMA = 0,
-	ISP_IOMEM_IPC,
 	CCIC_ISP_IOMEM_1,
 	CCIC_ISP_IOMEM_2,
-	ISP_IOMEM_LAST
+	ISP_IOMEM_LAST,
+};
+
+enum mvisp_cpu_type {
+	MV_MMP3 = 0,
+	MV_PXA988,
 };
 
 struct mvisp_device {
-	struct v4l2_device	v4l2_dev;
-	struct media_device	media_dev;
-	struct device		*dev;
-
 	/* platform HW resources */
 	struct mvisp_platform_data *pdata;
+	enum mvisp_cpu_type     cpu_type;
+	struct map_manager	manager;
 
 	/* flags */
 	bool	has_context;
-	bool	sensor_detected;
 
 	/* interrupts within isp */
 	unsigned int irq_ipc;
-	unsigned int irq_dma;
-	unsigned int irq_ccic1;
-
-	/* register and clock resources */
-	void __iomem *mmio_base[ISP_IOMEM_LAST];
-	unsigned long mmio_base_phys[ISP_IOMEM_LAST];
-	resource_size_t mmio_size[ISP_IOMEM_LAST];
-	struct clk		*clock[ISP_CLK_DXO_MAX];
 
 	/* dummy buffer for all isp */
-	void			*isp_dummy_vaddr;
-	struct page		*isp_dummy_pages;
-	int				isp_dummy_order;
+	bool			ccic_dummy_ena;
+	bool			ispdma_dummy_ena;
+	void			*dummy_vaddr;
+	struct page		*dummy_pages;
+	int				dummy_order;
+	dma_addr_t		dummy_paddr;
 
 	/* ISP Obj */
 	struct mutex	mvisp_mutex;	/* For handling ref_count field */
 	int				ref_count;
 
-	/* ISP modules */
-	struct isp_ispdma_device	mvisp_ispdma;
-	struct isp_ccic_device		mvisp_ccic1;
-	struct isp_ccic_device		mvisp_ccic2;
+	struct v4l2_subdev			*sensor;
+	bool sensor_connected;
+	unsigned long	min_fclk_mhz;
+#ifdef CONFIG_VIDEO_MRVL_CAM_DEBUG
+	struct mvisp_mcd	mcd_root_display;
+	struct mvisp_mcd	mcd_root_codec;
+#endif
+	int (*isp_pwr_ctrl)(int);
 };
-
-
-int mvisp_pipeline_set_stream(struct isp_pipeline *pipe,
-				 enum isp_pipeline_stream_state state);
 
 struct mvisp_device *mvisp_get(struct mvisp_device *isp);
 void mvisp_put(struct mvisp_device *isp);
 
-int mvisp_pipeline_pm_use(struct media_entity *entity, int use);
-/*
-int mvisp_register_entities(struct platform_device *pdev,
-			       struct v4l2_device *v4l2_dev);
-void mvisp_unregister_entities(struct platform_device *pdev);
-*/
-/*
- * mvisp_reg_readl - Read value of an OMAP3 ISP register
- * @dev: Device pointer specific to the OMAP3 ISP.
- * @reg_offset: Register offset to read from.
- *
- * Returns an unsigned 32 bit value with the required register contents.
- */
-static inline
-u32 mvisp_reg_readl(struct mvisp_device *isp,
-		enum mvisp_mem_resources mvisp_mmio_range,
-		u32 reg_offset)
+static inline struct hw_agent *get_agent(struct hw_manager *mngr,
+						const union agent_id id)
 {
-	return readl(isp->mmio_base[mvisp_mmio_range] + reg_offset);
-}
-
-
-/*
- * mvisp_reg_writel - Write value to an OMAP3 ISP register
- * @dev: Device pointer specific to the OMAP3 ISP.
- * @reg_value: 32 bit value to write to the register.
- * @reg_offset: Register offset to write into.
- */
-static inline
-void mvisp_reg_writel(struct mvisp_device *isp, u32 reg_value,
-			enum mvisp_mem_resources mvisp_mmio_range,
-			u32 reg_offset)
-{
-	writel(reg_value, isp->mmio_base[mvisp_mmio_range] + reg_offset);
+	int slot = (*mngr->get_slot)(id);
+	return mngr->agent_addr[slot];
 }
 
 #endif	/* ISP_CORE_H */

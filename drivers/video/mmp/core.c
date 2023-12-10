@@ -30,7 +30,7 @@ static struct mmp_overlay *path_get_overlay(struct mmp_path *path,
 {
 	if (path && overlay_id < path->overlay_num)
 		return &path->overlays[overlay_id];
-	return NULL;
+	return 0;
 }
 
 static int path_check_status(struct mmp_path *path)
@@ -63,12 +63,15 @@ static int path_get_modelist(struct mmp_path *path,
 
 /*
  * panel list is used to pair panel/path when path/panel registered
+ * phy list is used to pair phy/path when path/phy registered
  * path list is used for both buffer driver and platdriver
  * plat driver do path register/unregister
  * panel driver do panel register/unregister
+ * phy driver do phy register/unregister
  * buffer driver get registered path
  */
 static LIST_HEAD(panel_list);
+static LIST_HEAD(phy_list);
 static LIST_HEAD(path_list);
 static DEFINE_MUTEX(disp_lock);
 
@@ -129,6 +132,64 @@ void mmp_unregister_panel(struct mmp_panel *panel)
 	mutex_unlock(&disp_lock);
 }
 EXPORT_SYMBOL_GPL(mmp_unregister_panel);
+
+/*
+ * mmp_register_phy - register phy to phy_list and connect to path
+ * @p: phy to be registered
+ *
+ * this function provides interface for phy drivers to register phy
+ * to phy_list and connect to path which matchs phy->plat_path_name.
+ * no error returns when no matching path is found as path register after
+ * phy register is permitted.
+ */
+void mmp_register_phy(struct mmp_phy *phy)
+{
+	struct mmp_path *path;
+
+	mutex_lock(&disp_lock);
+
+	/* add */
+	list_add_tail(&phy->node, &phy_list);
+
+	/* try to register to path */
+	list_for_each_entry(path, &path_list, node) {
+		if (!strcmp(phy->plat_path_name, path->name)) {
+			dev_info(phy->dev, "connect to path %s\n",
+				path->name);
+			path->phy = phy;
+			break;
+		}
+	}
+
+	mutex_unlock(&disp_lock);
+}
+EXPORT_SYMBOL_GPL(mmp_register_phy);
+
+/*
+ * mmp_unregister_phy - unregister phy from phy_list and disconnect
+ * @p: phy to be unregistered
+ *
+ * this function provides interface for phy drivers to unregister phy
+ * from phy_list and disconnect from path.
+ */
+void mmp_unregister_phy(struct mmp_phy *phy)
+{
+	struct mmp_path *path;
+
+	mutex_lock(&disp_lock);
+	list_del(&phy->node);
+
+	list_for_each_entry(path, &path_list, node) {
+		if (path->phy && path->phy == phy) {
+			dev_info(phy->dev, "disconnect from path %s\n",
+				path->name);
+			path->phy = NULL;
+			break;
+		}
+	}
+	mutex_unlock(&disp_lock);
+}
+EXPORT_SYMBOL_GPL(mmp_unregister_phy);
 
 /*
  * mmp_get_path - get path by name

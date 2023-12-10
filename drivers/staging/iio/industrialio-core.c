@@ -692,8 +692,8 @@ static int iio_device_register_sysfs(struct iio_dev *indio_dev)
 		attrcount++;
 
 	indio_dev->chan_attr_group.attrs = kcalloc(attrcount + 1,
-				sizeof(indio_dev->chan_attr_group.attrs[0]),
-				GFP_KERNEL);
+						   sizeof(indio_dev->chan_attr_group.attrs[0]),
+						   GFP_KERNEL);
 	if (indio_dev->chan_attr_group.attrs == NULL) {
 		ret = -ENOMEM;
 		goto error_clear_attrs;
@@ -794,7 +794,16 @@ EXPORT_SYMBOL(iio_allocate_device);
 
 void iio_free_device(struct iio_dev *dev)
 {
+	struct device *device;
+	struct kobject *kobject;
+
 	if (dev) {
+		device = &dev->dev;
+		kobject = &device->kobj;
+
+		kfree(device->p);
+		kfree(kobject->name);
+
 		ida_simple_remove(&iio_ida, dev->id);
 		kfree(dev);
 	}

@@ -301,7 +301,6 @@ static long subdev_do_ioctl(struct file *file, unsigned int cmd, void *arg)
 	return 0;
 }
 
-
 static int subdev_mmap(struct file *file, struct vm_area_struct *vma)
 {
 	struct video_device *vdev = video_devdata(file);
@@ -313,7 +312,6 @@ static int subdev_mmap(struct file *file, struct vm_area_struct *vma)
 
 	return v4l2_subdev_call(sd, core, mmap, vma);
 }
-
 
 static long subdev_ioctl(struct file *file, unsigned int cmd,
 	unsigned long arg)

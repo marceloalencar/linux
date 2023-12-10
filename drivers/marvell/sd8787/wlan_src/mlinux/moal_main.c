@@ -43,10 +43,12 @@ Change log:
 #include    "moal_uap_cfg80211.h"
 #endif
 #endif
-#include <linux/platform_device.h>
-#include <linux/wlan_plat.h>
 #include "moal_eth_ioctl.h"
 
+#include <linux/if_ether.h>
+#include <linux/in.h>
+#include <linux/tcp.h>
+#include <net/tcp.h>
 #include <net/dsfield.h>
 
 /********************************************************
@@ -57,17 +59,17 @@ Change log:
 
 /** Driver version */
 char driver_version[] =
-	"SD8797-%s-M" KERN_VERSION "14" MLAN_RELEASE_VERSION
+	"SD8777-%s-M" KERN_VERSION "14" MLAN_RELEASE_VERSION
 	"-GPL" "-(" "FP" FPNUM ")"
 #ifdef	DEBUG_LEVEL2
 	"-dbg"
 #endif
 	" ";
 
-/** SD8797 Card */
-#define CARD_SD8797     "SD8797"
-/** SD8782 Card */
-#define CARD_SD8782     "SD8782"
+/** SD8787 Card */
+#define CARD_SD8787     "SD8787"
+/** SD8777 Card */
+#define CARD_SD8777     "SD8777"
 
 /** Firmware name */
 char *fw_name;
@@ -123,12 +125,17 @@ int max_vir_bss = DEF_VIRTUAL_BSS;
 #ifdef SDIO_SUSPEND_RESUME
 /** PM keep power */
 int pm_keep_power = 1;
+/** HS when shutdown */
+int shutdown_hs;
 #endif
 
 #if defined(STA_SUPPORT)
 /** 802.11d configuration */
 int cfg_11d;
 #endif
+
+/** FW download CRC check */
+int fw_crc_check = 1;
 
 /** CAL data config file */
 char *cal_data_cfg;
@@ -140,15 +147,6 @@ char *txpwrlimit_cfg;
 
 /** Init hostcmd file */
 char *init_hostcmd_cfg;
-
-/** Enable minicard power-up/down */
-int minicard_pwrup = 1;
-/** Pointer to struct with control hooks */
-struct wifi_platform_data *wifi_control_data;
-/** Pointer to struct with resource */
-static struct resource *wifi_irqres;
-static int irq_registered;
-static void wifi_register_hostwake_irq(void *handle);
 
 #if defined(STA_WEXT) || defined(UAP_WEXT)
 /** CFG80211 and WEXT mode */
@@ -207,7 +205,6 @@ static mlan_callbacks woal_callbacks = {
 	.moal_tcp_ack_tx_ind = moal_tcp_ack_tx_ind,
 };
 
-/** Default Driver mode */
 #if defined(STA_SUPPORT) && defined(UAP_SUPPORT)
 #if defined(WIFI_DIRECT_SUPPORT)
 int drv_mode = (DRV_MODE_STA | DRV_MODE_UAP | DRV_MODE_WIFIDIRECT);
@@ -238,7 +235,7 @@ moal_handle *m_handle[MAX_MLAN_ADAPTER];
 #ifdef DEBUG_LEVEL2
 #define	DEFAULT_DEBUG_MASK	(0xffffffff)
 #else
-#define DEFAULT_DEBUG_MASK	(MMSG | MFATAL | MERROR)
+#define DEFAULT_DEBUG_MASK	(MMSG | MFATAL | MERROR | MFW_D)
 #endif /* DEBUG_LEVEL2 */
 t_u32 drvdbg = DEFAULT_DEBUG_MASK;
 
@@ -375,9 +372,8 @@ woal_ssid_valid(mlan_802_11_ssid * pssid)
 /**
  *  @brief GO timeout function
  *
- *
- *  @param context	A pointer to context
- *  @return		N/A
+ *  @param context  A pointer to context
+ *  @return         N/A
  */
 void
 woal_go_timer_func(void *context)
@@ -396,9 +392,8 @@ woal_go_timer_func(void *context)
 /**
  *  @brief Remain on Channel timeout function
  *
- *
- *  @param context	A pointer to context
- *  @return		N/A
+ *  @param context  A pointer to context
+ *  @return         N/A
  */
 void
 woal_remain_timer_func(void *context)
@@ -434,8 +429,8 @@ woal_remain_timer_func(void *context)
 
 /**
  *  @brief check if we already connect to the AP.
- *  @param priv                 A pointer to moal_private structure
- *  @param ssid_bssid           A pointer to mlan_ssid_bssid structure
+ *  @param priv         A pointer to moal_private structure
+ *  @param ssid_bssid   A pointer to mlan_ssid_bssid structure
  *
  *  @return             MTRUE/MFALSE;
  */
@@ -568,7 +563,7 @@ woal_get_mode(moal_private * priv, t_u8 wait_option)
 		}
 	}
 done:
-	if (req && (status != MLAN_STATUS_PENDING))
+	if (status != MLAN_STATUS_PENDING)
 		kfree(req);
 	LEAVE();
 	return mode;
@@ -728,10 +723,8 @@ woal_update_drv_tbl(moal_handle * handle, int drv_mode_local)
 #endif
 #endif
 	/* Clear existing table, if any */
-	if (handle->drv_mode.bss_attr != NULL) {
-		kfree(handle->drv_mode.bss_attr);
-		handle->drv_mode.bss_attr = NULL;
-	}
+	kfree(handle->drv_mode.bss_attr);
+	handle->drv_mode.bss_attr = NULL;
 
 	/* Create moal_drv_mode entry */
 	handle->drv_mode.drv_mode = drv_mode;
@@ -741,24 +734,25 @@ woal_update_drv_tbl(moal_handle * handle, int drv_mode_local)
 		handle->drv_mode.fw_name = fw_name;
 	} else {
 #if defined(UAP_SUPPORT) && defined(STA_SUPPORT)
-		if (handle->card_type == CARD_TYPE_SD8782)
-			handle->drv_mode.fw_name = DEFAULT_AP_STA_FW_NAME_8782;
+		if (handle->card_type == CARD_TYPE_SD8787)
+			handle->drv_mode.fw_name = DEFAULT_AP_STA_FW_NAME_8787;
 		else
 			handle->drv_mode.fw_name = DEFAULT_AP_STA_FW_NAME;
 #else
 #ifdef UAP_SUPPORT
-		if (handle->card_type == CARD_TYPE_SD8782)
-			handle->drv_mode.fw_name = DEFAULT_AP_FW_NAME_8782;
+		if (handle->card_type == CARD_TYPE_SD8787)
+			handle->drv_mode.fw_name = DEFAULT_AP_FW_NAME_8787;
 		else
 			handle->drv_mode.fw_name = DEFAULT_AP_FW_NAME;
 #else
-		if (handle->card_type == CARD_TYPE_SD8782)
-			handle->drv_mode.fw_name = DEFAULT_FW_NAME_8782;
+		if (handle->card_type == CARD_TYPE_SD8787)
+			handle->drv_mode.fw_name = DEFAULT_FW_NAME_8787;
 		else
 			handle->drv_mode.fw_name = DEFAULT_FW_NAME;
 #endif /* UAP_SUPPORT */
 #endif /* UAP_SUPPORT && STA_SUPPORT */
 	}
+	PRINTM(MERROR, "Loading firmware : card_type = %d, fw_name = %s\n", handle->card_type, handle->drv_mode.fw_name);
 
 done:
 	LEAVE();
@@ -768,9 +762,9 @@ done:
 /**
  *  @brief This function initializes software
  *
- *  @param handle A pointer to moal_handle structure
+ *  @param handle   A pointer to moal_handle structure
  *
- *  @return 	   MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
+ *  @return         MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
  */
 static mlan_status
 woal_init_sw(moal_handle * handle)
@@ -787,7 +781,7 @@ woal_init_sw(moal_handle * handle)
 	handle->main_state = MOAL_STATE_IDLE;
 
 #ifdef STA_SUPPORT
-	if (MTRUE
+	if ((drv_mode & DRV_MODE_STA)
 #ifdef STA_WEXT
 	    && !IS_STA_WEXT(cfg80211_wext)
 #endif
@@ -802,11 +796,21 @@ woal_init_sw(moal_handle * handle)
 	}
 #endif /* STA_SUPPORT */
 
+#if defined(STA_CFG80211) && defined(STA_SUPPORT)
+	if (IS_STA_CFG80211(cfg80211_wext))
+		cfg80211_wext |= STA_CFG80211_MASK | UAP_CFG80211_MASK;
+#endif
+
+#if defined(UAP_CFG80211) && defined(UAP_SUPPORT)
+	if (IS_UAP_CFG80211(cfg80211_wext))
+		cfg80211_wext |= STA_CFG80211_MASK | UAP_CFG80211_MASK;
+#endif
+
 	/* Update driver version */
-	if (handle->card_type == CARD_TYPE_SD8782)
-		memcpy(driver_version, CARD_SD8782, strlen(CARD_SD8782));
-	else if (handle->card_type == CARD_TYPE_SD8797)
-		memcpy(driver_version, CARD_SD8797, strlen(CARD_SD8797));
+	if (handle->card_type == CARD_TYPE_SD8787)
+		memcpy(driver_version, CARD_SD8787, strlen(CARD_SD8787));
+	else if (handle->card_type == CARD_TYPE_SD8777)
+		memcpy(driver_version, CARD_SD8777, strlen(CARD_SD8777));
 	memcpy(handle->driver_version, driver_version, strlen(driver_version));
 
 	if (woal_update_drv_tbl(handle, drv_mode) != MLAN_STATUS_SUCCESS) {
@@ -892,6 +896,7 @@ woal_init_sw(moal_handle * handle)
 #if defined(STA_SUPPORT)
 	device.cfg_11d = (t_u32) cfg_11d;
 #endif
+	device.fw_crc_check = (t_u32) fw_crc_check;
 #ifdef SDIO_MULTI_PORT_TX_AGGR
 #ifdef MMC_QUIRK_BLKSZ_FOR_BYTE_MODE
 	device.mpa_tx_cfg = MLAN_INIT_PARA_ENABLED;
@@ -906,9 +911,6 @@ woal_init_sw(moal_handle * handle)
 	device.mpa_rx_cfg = MLAN_INIT_PARA_DISABLED;
 #endif
 #endif
-	device.feature_control = FEATURE_CTRL_DEFAULT;
-	if (handle->card_type == CARD_TYPE_SD8782)
-		device.feature_control = 0;
 
 	if (rx_work == MLAN_INIT_PARA_ENABLED)
 		device.rx_work = MTRUE;
@@ -956,7 +958,7 @@ woal_init_sw(moal_handle * handle)
  *
  *  @param handle   A pointer to moal_handle structure
  *
- *  @return 	    N/A
+ *  @return         N/A
  */
 static void
 woal_free_moal_handle(moal_handle * handle)
@@ -989,10 +991,8 @@ woal_free_moal_handle(moal_handle * handle)
 		mlan_unregister(handle->pmlan_adapter);
 
 	/* Free BSS attribute table */
-	if (handle->drv_mode.bss_attr != NULL) {
-		kfree(handle->drv_mode.bss_attr);
-		handle->drv_mode.bss_attr = NULL;
-	}
+	kfree(handle->drv_mode.bss_attr);
+	handle->drv_mode.bss_attr = NULL;
 	PRINTM(MINFO, "Free Adapter\n");
 	if (atomic_read(&handle->lock_count) ||
 	    atomic_read(&handle->malloc_count) ||
@@ -1073,15 +1073,12 @@ woal_process_regrdwr(moal_handle * handle, t_u8 * type_string,
 		goto done;
 	}
 
-	if (MLAN_STATUS_SUCCESS != woal_atoi(&type, type_string)) {
+	if (MLAN_STATUS_SUCCESS != woal_atoi(&type, type_string))
 		goto done;
-	}
-	if (MLAN_STATUS_SUCCESS != woal_atoi(&offset, offset_string)) {
+	if (MLAN_STATUS_SUCCESS != woal_atoi(&offset, offset_string))
 		goto done;
-	}
-	if (MLAN_STATUS_SUCCESS != woal_atoi(&value, value_string)) {
+	if (MLAN_STATUS_SUCCESS != woal_atoi(&value, value_string))
 		goto done;
-	}
 
 	ioctl_req->req_id = MLAN_IOCTL_REG_MEM;
 	ioctl_req->action = MLAN_ACT_SET;
@@ -1099,16 +1096,14 @@ woal_process_regrdwr(moal_handle * handle, t_u8 * type_string,
 
 	/* request ioctl for STA */
 	if (MLAN_STATUS_SUCCESS !=
-	    woal_request_ioctl(handle->priv[0], ioctl_req, MOAL_IOCTL_WAIT)) {
+	    woal_request_ioctl(handle->priv[0], ioctl_req, MOAL_IOCTL_WAIT))
 		goto done;
-	}
 	PRINTM(MINFO, "Register type: %d, offset: 0x%x, value: 0x%x\n", type,
 	       offset, value);
 	ret = MLAN_STATUS_SUCCESS;
 
 done:
-	if (ioctl_req)
-		kfree(ioctl_req);
+	kfree(ioctl_req);
 	LEAVE();
 	return ret;
 }
@@ -1278,9 +1273,8 @@ woal_process_init_cfg(moal_handle * handle, t_u8 * data, t_size size)
 		}
 	}
 
-	if (index == 0) {
+	if (index == 0)
 		PRINTM(MINFO, "Can't find any matching MAC Address");
-	}
 	ret = MLAN_STATUS_SUCCESS;
 
 done:
@@ -1352,11 +1346,10 @@ woal_process_hostcmd_cfg(moal_handle * handle, t_u8 * data, t_size size)
 
 		if (start_raw == MFALSE) {
 			intf_s = strchr(pos, '=');
-			if (intf_s) {
+			if (intf_s)
 				intf_e = strchr(intf_s, '{');
-			} else {
+			else
 				intf_e = NULL;
-			}
 
 			if (intf_s && intf_e) {
 				start_raw = MTRUE;
@@ -1380,8 +1373,7 @@ woal_process_hostcmd_cfg(moal_handle * handle, t_u8 * data, t_size size)
 	}
 
 done:
-	if (buf)
-		kfree(buf);
+	kfree(buf);
 	LEAVE();
 	return ret;
 }
@@ -1389,6 +1381,7 @@ done:
 #define INIT_CFG_DATA           0x00
 #define TXPWRLIMIT_CFG_DATA     0x01
 #define INIT_HOSTCMD_CFG_DATA   0x02
+#define COUNTRY_POWER_TABLE     0x04
 
 /**
  *    @brief WOAL set user defined init data and param
@@ -1421,6 +1414,20 @@ woal_set_user_init_data(moal_handle * handle, int type)
 			       "Init config file request_firmware() failed\n");
 			goto done;
 		}
+	} else if (type == COUNTRY_POWER_TABLE) {
+		int status =
+			request_firmware(&handle->user_data, txpwrlimit_cfg,
+					 handle->hotplug_device);
+		/* File does not exist, skip download */
+		if (status == -ENOENT) {
+			PRINTM(MIOCTL,
+			       "Country power table file does not exist\n");
+			ret = MLAN_STATUS_SUCCESS;
+		} else if (status) {
+			PRINTM(MERROR,
+			       "Init config file request_firmware() failed\n");
+			goto done;
+		}
 	} else if (type == INIT_HOSTCMD_CFG_DATA) {
 		if ((request_firmware
 		     (&handle->user_data, init_hostcmd_cfg,
@@ -1442,7 +1449,8 @@ woal_set_user_init_data(moal_handle * handle, int type)
 				goto done;
 			}
 		} else if (type == TXPWRLIMIT_CFG_DATA ||
-			   type == INIT_HOSTCMD_CFG_DATA) {
+			   type == INIT_HOSTCMD_CFG_DATA ||
+			   type == COUNTRY_POWER_TABLE) {
 			if (MLAN_STATUS_SUCCESS !=
 			    woal_process_hostcmd_cfg(handle, cfg_data, len)) {
 				PRINTM(MERROR,
@@ -1521,7 +1529,6 @@ woal_add_card_dpc(moal_handle * handle)
 			goto err;
 		}
 	}
-	wifi_register_hostwake_irq(NULL);
 err:
 	if (ret != MLAN_STATUS_SUCCESS) {
 		PRINTM(MERROR, "Failed to add interface\n");
@@ -1605,9 +1612,9 @@ woal_init_fw_dpc(moal_handle * handle)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
 	sdio_release_host(((struct sdio_mmc_card *)handle->card)->func);
 #endif
-	if (ret == MLAN_STATUS_FAILURE) {
+	if (ret == MLAN_STATUS_FAILURE)
 		goto done;
-	} else if (ret == MLAN_STATUS_SUCCESS) {
+	else if (ret == MLAN_STATUS_SUCCESS) {
 		handle->hardware_status = HardwareStatusReady;
 		goto done;
 	}
@@ -1692,7 +1699,7 @@ done:
  * @param firmware  A pointer to firmware image
  * @param context   A pointer to moal_handle structure
  *
- * @return        N/A
+ * @return          N/A
  */
 static void
 woal_request_fw_callback(const struct firmware *firmware, void *context)
@@ -1770,9 +1777,9 @@ woal_request_fw(moal_handle * handle)
 /**
  *  @brief This function initializes firmware
  *
- *  @param handle  A pointer to moal_handle structure
+ *  @param handle   A pointer to moal_handle structure
  *
- *  @return 	   MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
+ *  @return         MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
  */
 static mlan_status
 woal_init_fw(moal_handle * handle)
@@ -1890,12 +1897,12 @@ const struct net_device_ops woal_netdev_ops = {
 
 /**
  *  @brief This function initializes the private structure
- *  		and dev structure for station mode
+ *          and dev structure for station mode
  *
- *  @param dev     A pointer to net_device structure
- *  @param priv    A pointer to moal_private structure
+ *  @param dev      A pointer to net_device structure
+ *  @param priv     A pointer to moal_private structure
  *
- *  @return 	   MLAN_STATUS_SUCCESS
+ *  @return         MLAN_STATUS_SUCCESS
  */
 mlan_status
 woal_init_sta_dev(struct net_device *dev, moal_private * priv)
@@ -1967,12 +1974,12 @@ const struct net_device_ops woal_uap_netdev_ops = {
 
 /**
  *  @brief This function initializes the private structure
- *  		and dev structure for uap mode
+ *          and dev structure for uap mode
  *
- *  @param dev     A pointer to net_device structure
- *  @param priv    A pointer to moal_private structure
+ *  @param dev      A pointer to net_device structure
+ *  @param priv     A pointer to moal_private structure
  *
- *  @return 	   MLAN_STATUS_SUCCESS
+ *  @return         MLAN_STATUS_SUCCESS
  */
 mlan_status
 woal_init_uap_dev(struct net_device *dev, moal_private * priv)
@@ -2026,7 +2033,7 @@ woal_init_uap_dev(struct net_device *dev, moal_private * priv)
 
 /**
  * @brief This function adds a new interface. It will
- * 		allocate, initialize and register the device.
+ *      allocate, initialize and register the device.
  *
  *  @param handle    A pointer to moal_handle structure
  *  @param bss_index BSS index number
@@ -2057,11 +2064,10 @@ woal_add_interface(moal_handle * handle, t_u8 bss_index, t_u8 bss_type)
 	/* Allocate device name */
 #ifdef STA_SUPPORT
 	memset(name, 0, sizeof(name));
-	if (sta_name) {
+	if (sta_name)
 		snprintf(name, sizeof(name), "%s%%d", sta_name);
-	} else {
+	else
 		sprintf(name, "mlan%%d");
-	}
 	if ((bss_type == MLAN_BSS_TYPE_STA) && (dev_alloc_name(dev, name) < 0)) {
 		PRINTM(MERROR, "Could not allocate mlan device name\n");
 		goto error;
@@ -2069,11 +2075,10 @@ woal_add_interface(moal_handle * handle, t_u8 bss_index, t_u8 bss_type)
 #endif
 #ifdef UAP_SUPPORT
 	memset(name, 0, sizeof(name));
-	if (uap_name) {
+	if (uap_name)
 		snprintf(name, sizeof(name), "%s%%d", uap_name);
-	} else {
+	else
 		sprintf(name, "uap%%d");
-	}
 	if ((bss_type == MLAN_BSS_TYPE_UAP) && (dev_alloc_name(dev, name) < 0)) {
 		PRINTM(MERROR, "Could not allocate uap device name\n");
 		goto error;
@@ -2081,11 +2086,10 @@ woal_add_interface(moal_handle * handle, t_u8 bss_index, t_u8 bss_type)
 #endif
 #if defined(WIFI_DIRECT_SUPPORT)
 	memset(name, 0, sizeof(name));
-	if (wfd_name) {
+	if (wfd_name)
 		snprintf(name, sizeof(name), "%s%%d", wfd_name);
-	} else {
+	else
 		sprintf(name, "wfd%%d");
-	}
 	if ((bss_type == MLAN_BSS_TYPE_WIFIDIRECT) &&
 	    (dev_alloc_name(dev, name) < 0)) {
 		PRINTM(MERROR, "Could not allocate wifidirect device name\n");
@@ -2231,9 +2235,8 @@ error:
 #if defined(STA_CFG80211) || defined(UAP_CFG80211)
 	/* Unregister wiphy device and free */
 	if (priv) {
-		if (priv->wdev && IS_STA_OR_UAP_CFG80211(cfg80211_wext)) {
+		if (priv->wdev && IS_STA_OR_UAP_CFG80211(cfg80211_wext))
 			priv->wdev = NULL;
-		}
 	}
 #endif
 	if (dev && dev->reg_state == NETREG_REGISTERED)
@@ -2247,10 +2250,10 @@ error:
 /**
  *  @brief This function removes an interface.
  *
- *  @param handle    A pointer to the moal_handle structure
- *  @param bss_index  BSS index number
+ *  @param handle       A pointer to the moal_handle structure
+ *  @param bss_index    BSS index number
  *
- *  @return        N/A
+ *  @return             N/A
  */
 void
 woal_remove_interface(moal_handle * handle, t_u8 bss_index)
@@ -2301,9 +2304,8 @@ woal_remove_interface(moal_handle * handle, t_u8 bss_index)
 
 #if defined(STA_CFG80211) || defined(UAP_CFG80211)
 	/* Unregister wiphy device and free */
-	if (priv->wdev && IS_STA_OR_UAP_CFG80211(cfg80211_wext)) {
+	if (priv->wdev && IS_STA_OR_UAP_CFG80211(cfg80211_wext))
 		priv->wdev = NULL;
-	}
 #endif
 
 	/* Clear the priv in handle */
@@ -2319,10 +2321,11 @@ error:
 /**
  *  @brief Send FW shutdown command to MLAN
  *
- *  @param priv          A pointer to moal_private structure
- *  @param wait_option   Wait option
+ *  @param priv         A pointer to moal_private structure
+ *  @param wait_option  Wait option
  *
- *  @return              MLAN_STATUS_SUCCESS/MLAN_STATUS_PENDING -- success, otherwise fail
+ *  @return             MLAN_STATUS_SUCCESS/MLAN_STATUS_PENDING -- success,
+ *                          otherwise fail
  */
 static mlan_status
 woal_shutdown_fw(moal_private * priv, t_u8 wait_option)
@@ -2353,8 +2356,7 @@ woal_shutdown_fw(moal_private * priv, t_u8 wait_option)
 	/* add 100 ms delay to avoid back to back init/shutdown */
 	mdelay(100);
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return status;
 }
@@ -2362,9 +2364,9 @@ done:
 /**
  *  @brief Return hex value of a give character
  *
- *  @param chr	    Character to be converted
+ *  @param chr      Character to be converted
  *
- *  @return 	    The converted character if chr is a valid hex, else 0
+ *  @return         The converted character if chr is a valid hex, else 0
  */
 static int
 woal_hexval(char chr)
@@ -2406,193 +2408,6 @@ woal_terminate_workqueue(moal_handle * handle)
 		destroy_workqueue(handle->rx_workqueue);
 		handle->rx_workqueue = NULL;
 	}
-	LEAVE();
-}
-
-/* Support for Cardhu wifi gpio toggling */
-/**
- *  @brief Sets the card detect state
- *
- *  @param on   0: Card will be made undetected
- *              1: Card will be detected
- *
- *  @return     0
- */
-static int
-wifi_set_carddetect(int on)
-{
-	ENTER();
-	PRINTM(MMSG, "%s = %d\n", __FUNCTION__, on);
-	if (wifi_control_data && wifi_control_data->set_carddetect) {
-		wifi_control_data->set_carddetect(on);
-	}
-	LEAVE();
-	return 0;
-}
-
-/**
- *  @brief Sets the power state to On or Off after 'msec' millisecond
- *
- *  @param on       0: Card will be powered on
- *                  1: Card will be powered off
- *  @param msec     Delay in millisecond
- *
- *  @return         0
- */
-static int
-wifi_set_power(int on, unsigned long msec)
-{
-	ENTER();
-	PRINTM(MMSG, "%s = %d\n", __FUNCTION__, on);
-	if (wifi_control_data && wifi_control_data->set_power) {
-		wifi_control_data->set_power(on);
-	}
-	if (msec)
-		mdelay(msec);
-	LEAVE();
-	return 0;
-}
-
-static irqreturn_t
-mrvl_hostwake_isr(int irq, void *dev_id)
-{
-	PRINTM(MINTR, "Recv hostwake isr\n");
-	return IRQ_HANDLED;
-}
-
-void
-wifi_enable_hostwake_irq(int flag)
-{
-	if (wifi_irqres && irq_registered) {
-		PRINTM(MINTR, "enable_hostwake_irq=%d\n", flag);
-		if (flag) {
-			enable_irq(wifi_irqres->start);
-			enable_irq_wake(wifi_irqres->start);
-		} else {
-			disable_irq_wake(wifi_irqres->start);
-			disable_irq(wifi_irqres->start);
-		}
-	}
-}
-
-/**
- *  @brief Register irq for hostwake
- *
- *  @param handle   A pointer to moal_handle structure
- *
- *  @return         N/A
- */
-static void
-wifi_register_hostwake_irq(void *handle)
-{
-	if (wifi_irqres && !irq_registered) {
-		irq_registered =
-			request_irq(wifi_irqres->start, mrvl_hostwake_isr,
-				    wifi_irqres->flags, "wifi hostwake",
-				    handle);
-		if (irq_registered < 0)
-			PRINTM(MERROR, "Couldn't acquire WIFI_HOST_WAKE IRQ\n");
-		else {
-			irq_registered = 1;
-			enable_irq_wake(wifi_irqres->start);
-			wifi_enable_hostwake_irq(MFALSE);
-		}
-	}
-}
-
-/**
- *  @brief Probes an wifi device
- *
- *  @param pdev     A pointer to the platform_device structure
- *
- *  @return         0
- */
-static int
-wifi_probe(struct platform_device *pdev)
-{
-	struct wifi_platform_data *wifi_ctrl =
-		(struct wifi_platform_data *)(pdev->dev.platform_data);
-
-	ENTER();
-
-	wifi_irqres =
-		platform_get_resource_byname(pdev, IORESOURCE_IRQ,
-					     "mrvl_wlan_irq");
-	wifi_control_data = wifi_ctrl;
-	wifi_set_power(1, 0);	/* Power On */
-	wifi_set_carddetect(1);	/* CardDetect (0->1) */
-
-	LEAVE();
-	return 0;
-}
-
-/**
- *  @brief Removes an wifi device
- *
- *  @param pdev     A pointer to the platform_device structure
- *
- *  @return         0
- */
-static int
-wifi_remove(struct platform_device *pdev)
-{
-	struct wifi_platform_data *wifi_ctrl =
-		(struct wifi_platform_data *)(pdev->dev.platform_data);
-
-	ENTER();
-
-	if (wifi_irqres && irq_registered) {
-		PRINTM(MMSG, "Free hostwake IRQ wakeup\n");
-		free_irq(wifi_irqres->start, NULL);
-		irq_registered = 0;
-	}
-	wifi_control_data = wifi_ctrl;
-	wifi_set_power(0, 0);	/* Power Off */
-	wifi_set_carddetect(0);	/* CardDetect (1->0) */
-
-	LEAVE();
-	return 0;
-}
-
-static struct platform_driver wifi_device = {
-	.probe = wifi_probe,
-	.remove = wifi_remove,
-	.driver = {
-		   .name = "mrvl_wlan",
-		   }
-};
-
-/**
- *  @brief Adds an wifi device
- *  @return  0 --success, otherwise fail
- */
-static int
-wifi_add_dev(void)
-{
-	int ret = 0;
-
-	ENTER();
-
-	if (minicard_pwrup)
-		ret = platform_driver_register(&wifi_device);
-
-	LEAVE();
-	return ret;
-}
-
-/**
- *  @brief Removes an wifi device
- *
- *  @return     N/A
- */
-static void
-wifi_del_dev(void)
-{
-	ENTER();
-
-	if (minicard_pwrup)
-		platform_driver_unregister(&wifi_device);
-
 	LEAVE();
 }
 
@@ -2762,9 +2577,9 @@ done:
 /**
  *  @brief Check driver status
  *
- *  @param handle    A pointer to moal_handle
+ *  @param handle   A pointer to moal_handle
  *
- *  @return 	   MTRUE/MFALSE
+ *  @return         MTRUE/MFALSE
  */
 t_u8
 woal_check_driver_status(moal_handle * handle)
@@ -2793,7 +2608,7 @@ woal_check_driver_status(moal_handle * handle)
 	}
 	if (info.num_cmd_timeout) {
 		PRINTM(MERROR, "num_cmd_timeout = %d\n", info.num_cmd_timeout);
-		PRINTM(MERROR, "Timeout cmd id = 0x%x, act = 0x%x \n",
+		PRINTM(MERROR, "Timeout cmd id = 0x%x, act = 0x%x\n",
 		       info.timeout_cmd_id, info.timeout_cmd_act);
 		LEAVE();
 		return MTRUE;
@@ -2834,7 +2649,7 @@ woal_check_driver_status(moal_handle * handle)
  *
  *  @param priv     A pointer to moal_private
  *
- *  @return 	   N/A
+ *  @return         N/A
  */
 void
 woal_mlan_debug_info(moal_private * priv)
@@ -2857,29 +2672,26 @@ woal_mlan_debug_info(moal_private * priv)
 	PRINTM(MERROR, "------------mlan_debug_info-------------\n");
 	PRINTM(MERROR, "mlan_processing =%d\n", info.mlan_processing);
 	PRINTM(MERROR, "mlan_rx_processing =%d\n", info.mlan_rx_processing);
+	PRINTM(MERROR, "rx_pkts_queued=%d\n", info.rx_pkts_queued);
 
 	PRINTM(MERROR, "num_cmd_timeout = %d\n", info.num_cmd_timeout);
 	PRINTM(MERROR, "Timeout cmd id = 0x%x, act = 0x%x \n",
 	       info.timeout_cmd_id, info.timeout_cmd_act);
 
 	PRINTM(MERROR, "last_cmd_index = %d\n", info.last_cmd_index);
-	for (s = str, i = 0; i < DBG_CMD_NUM; i++) {
+	for (s = str, i = 0; i < DBG_CMD_NUM; i++)
 		s += sprintf(s, "0x%x ", info.last_cmd_id[i]);
-	}
 	PRINTM(MERROR, "last_cmd_id = %s\n", str);
-	for (s = str, i = 0; i < DBG_CMD_NUM; i++) {
+	for (s = str, i = 0; i < DBG_CMD_NUM; i++)
 		s += sprintf(s, "0x%x ", info.last_cmd_act[i]);
-	}
 	PRINTM(MERROR, "last_cmd_act = %s\n", str);
 	PRINTM(MERROR, "last_cmd_resp_index = %d\n", info.last_cmd_resp_index);
-	for (s = str, i = 0; i < DBG_CMD_NUM; i++) {
+	for (s = str, i = 0; i < DBG_CMD_NUM; i++)
 		s += sprintf(s, "0x%x ", info.last_cmd_resp_id[i]);
-	}
 	PRINTM(MERROR, "last_cmd_resp_id = %s\n", str);
 	PRINTM(MERROR, "last_event_index = %d\n", info.last_event_index);
-	for (s = str, i = 0; i < DBG_CMD_NUM; i++) {
+	for (s = str, i = 0; i < DBG_CMD_NUM; i++)
 		s += sprintf(s, "0x%x ", info.last_event[i]);
-	}
 	PRINTM(MERROR, "last_event = %s", str);
 
 	PRINTM(MERROR, "num_data_h2c_failure = %d\n",
@@ -2949,7 +2761,7 @@ woal_mlan_debug_info(moal_private * priv)
 
 /**
  *  @brief This function handles the timeout of packet
- *  		transmission
+ *          transmission
  *
  *  @param dev     A pointer to net_device structure
  *
@@ -3150,13 +2962,13 @@ woal_process_tcp_ack(moal_private * priv, mlan_buffer * pmbuf)
 
 	if (*((t_u8 *) tcph + 13) == 0x10) {
 		/* Only replace ACK */
-		priv->tcp_ack_cnt++;
 		if (ntohs(iph->tot_len) > (iph->ihl + tcph->doff) * 4) {
 			/* Don't drop ACK with payload */
 			/* TODO: should we delete previous TCP session */
 			LEAVE();
 			return ret;
 		}
+		priv->tcp_ack_cnt++;
 		spin_lock_irqsave(&priv->tcp_sess_lock, flags);
 		tcp_session = woal_get_tcp_sess(priv, iph->saddr,
 						tcph->source, iph->daddr,
@@ -3221,7 +3033,6 @@ woal_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct sk_buff *new_skb = NULL;
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 29)
 	t_u32 index = 0;
-	t_u32 tid = 0;
 #endif
 
 	ENTER();
@@ -3279,9 +3090,7 @@ woal_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	case MLAN_STATUS_PENDING:
 		atomic_inc(&priv->phandle->tx_pending);
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 29)
-		tid = pmbuf->priority;
-		index = mlan_select_wmm_queue(priv->phandle->pmlan_adapter,
-					      priv->bss_index, tid);
+		index = skb_get_queue_mapping(skb);
 		atomic_inc(&priv->wmm_tx_pending[index]);
 		if (atomic_read(&priv->wmm_tx_pending[index]) >= MAX_TX_PENDING) {
 			struct netdev_queue *txq =
@@ -3314,11 +3123,11 @@ done:
 /**
  *  @brief Convert ascii string to Hex integer
  *
- *  @param d   		A pointer to integer buf
- *  @param s   		A pointer to ascii string
- *  @param dlen		The byte number of ascii string in hex
+ *  @param d        A pointer to integer buf
+ *  @param s        A pointer to ascii string
+ *  @param dlen     The byte number of ascii string in hex
  *
- *  @return    		Number of integer
+ *  @return         Number of integer
  */
 int
 woal_ascii2hex(t_u8 * d, char *s, t_u32 dlen)
@@ -3395,9 +3204,9 @@ woal_atoi(int *data, char *a)
 /**
  *  @brief Return hex value of a given ascii string
  *
- *  @param a	    String to be converted to ascii
+ *  @param a        String to be converted to ascii
  *
- *  @return 	    The converted character if a is a valid hex, else 0
+ *  @return         The converted character if a is a valid hex, else 0
  */
 int
 woal_atox(char *a)
@@ -3415,7 +3224,7 @@ woal_atox(char *a)
 
 /**
  *  @brief Extension of strsep lib command. This function will also take care
- *	   escape character
+ *      escape character
  *
  *  @param s         A pointer to array of chars to process
  *  @param delim     The delimiter character to end the string
@@ -3473,7 +3282,7 @@ woal_strsep(char **s, char delim, char esc)
  *  @param mac_addr The buffer to store the mac address in.
  *  @param buf      The source of mac address which is a string.
  *
- *  @return 	    N/A
+ *  @return         N/A
  */
 void
 woal_mac2u8(t_u8 * mac_addr, char *buf)
@@ -3512,12 +3321,12 @@ woal_set_multicast_list(struct net_device *dev)
 
 /**
  *  @brief This function initializes the private structure
- *  		and set default value to the member of moal_private.
+ *          and set default value to the member of moal_private.
  *
  *  @param priv             A pointer to moal_private structure
  *  @param wait_option      Wait option
  *
- *  @return 	   N/A
+ *  @return                 N/A
  */
 void
 woal_init_priv(moal_private * priv, t_u8 wait_option)
@@ -3542,9 +3351,8 @@ woal_init_priv(moal_private * priv, t_u8 wait_option)
 	}
 #endif /* STA_SUPPORT */
 #ifdef UAP_SUPPORT
-	if (GET_BSS_ROLE(priv) == MLAN_BSS_ROLE_UAP) {
+	if (GET_BSS_ROLE(priv) == MLAN_BSS_ROLE_UAP)
 		priv->bss_started = MFALSE;
-	}
 #endif
 	priv->media_connected = MFALSE;
 
@@ -3602,7 +3410,7 @@ woal_init_priv(moal_private * priv, t_u8 wait_option)
 
 /**
  *  @brief Reset all interfaces if all_intf flag is TRUE,
- *  	   otherwise specified interface only
+ *          otherwise specified interface only
  *
  *  @param priv          A pointer to moal_private structure
  *  @param wait_option   Wait option
@@ -3768,14 +3576,14 @@ woal_alloc_mlan_buffer(moal_handle * handle, int size)
 
 	pmbuf = kmalloc(sizeof(mlan_buffer), flag);
 	if (!pmbuf) {
-		PRINTM(MERROR, "%s: Fail to alloc mlan buffer\n", __FUNCTION__);
+		PRINTM(MERROR, "%s: Fail to alloc mlan buffer\n", __func__);
 		LEAVE();
 		return NULL;
 	}
 	memset((t_u8 *) pmbuf, 0, sizeof(mlan_buffer));
 	skb = __dev_alloc_skb(size, flag);
 	if (!skb) {
-		PRINTM(MERROR, "%s: No free skb\n", __FUNCTION__);
+		PRINTM(MERROR, "%s: No free skb\n", __func__);
 		kfree(pmbuf);
 		LEAVE();
 		return NULL;
@@ -3807,8 +3615,7 @@ woal_alloc_mlan_ioctl_req(int size)
 		kmalloc((sizeof(mlan_ioctl_req) + size + sizeof(int) +
 			 sizeof(wait_queue)), flag);
 	if (!req) {
-		PRINTM(MERROR, "%s: Fail to alloc ioctl buffer\n",
-		       __FUNCTION__);
+		PRINTM(MERROR, "%s: Fail to alloc ioctl buffer\n", __func__);
 		LEAVE();
 		return NULL;
 	}
@@ -3853,10 +3660,10 @@ woal_free_mlan_buffer(moal_handle * handle, pmlan_buffer pmbuf)
 /**
  *  @brief This function handles events generated by firmware
  *
- *  @param priv    A pointer to moal_private structure
- *  @param payload A pointer to payload buffer
- *  @param len	   Length of the payload
- *  @return 	   MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
+ *  @param priv     A pointer to moal_private structure
+ *  @param payload  A pointer to payload buffer
+ *  @param len      Length of the payload
+ *  @return         MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
  */
 mlan_status
 woal_broadcast_event(moal_private * priv, t_u8 * payload, t_u32 len)
@@ -4201,8 +4008,7 @@ woal_reassociation_thread(void *data)
 						LEAVE();
 						return MLAN_STATUS_FAILURE;
 					}
-					if (req)
-						kfree(req);
+					kfree(req);
 				}
 			}
 
@@ -4216,7 +4022,7 @@ woal_reassociation_thread(void *data)
 			handle->is_reassoc_timer_set = MTRUE;
 			if (priv && (priv->set_asynced_essid_flag == MTRUE)) {
 				PRINTM(MERROR,
-				       "Set Async ESSID: No AP found or assoc failed. \n");
+				       "Set Async ESSID: No AP found or assoc failed.\n");
 				priv->set_asynced_essid_flag = MFALSE;
 			} else {
 				PRINTM(MEVENT,
@@ -4242,8 +4048,8 @@ woal_reassociation_thread(void *data)
  *  @brief This function triggers re-association by waking up
  *  re-assoc thread.
  *
- *  @param context	A pointer to context
- *  @return		N/A
+ *  @param context  A pointer to context
+ *  @return         N/A
  */
 void
 woal_reassoc_timer_func(void *context)
@@ -4269,7 +4075,7 @@ woal_reassoc_timer_func(void *context)
  *  @brief Sends disconnect event
  *
  *  @param priv A pointer to moal_private struct
- *  @return		N/A
+ *  @return     N/A
  */
 t_void
 woal_send_disconnect_to_system(moal_private * priv)
@@ -4297,8 +4103,9 @@ woal_send_disconnect_to_system(moal_private * priv)
 	if (IS_STA_CFG80211(cfg80211_wext)) {
 		if (!priv->cfg_disconnect && !priv->cfg_connect &&
 		    priv->wdev && priv->wdev->iftype != NL80211_IFTYPE_ADHOC) {
-			PRINTM(MMSG, "wlan: Disconnected from " MACSTR ":"
-			       " Reason code %d\n", MAC2STR(priv->cfg_bssid),
+			PRINTM(MMSG,
+			       "wlan: Disconnected from " MACSTR
+			       ": Reason code %d\n", MAC2STR(priv->cfg_bssid),
 			       WLAN_REASON_DEAUTH_LEAVING);
 			/* This function must be called only when disconnect
 			   issued by the FW, i.e. disconnected by AP. For IBSS
@@ -4568,6 +4375,7 @@ woal_dump_mlan_drv_info(moal_private * priv, t_u8 * buf)
 	ptr += sprintf(ptr, "mlan_processing =%d\n", info.mlan_processing);
 	ptr += sprintf(ptr, "mlan_rx_processing =%d\n",
 		       info.mlan_rx_processing);
+	ptr += sprintf(ptr, "rx_pkts_queued =%d\n", info.rx_pkts_queued);
 	ptr += sprintf(ptr, "num_cmd_timeout = %d\n", info.num_cmd_timeout);
 	ptr += sprintf(ptr, "Timeout cmd id = 0x%x, act = 0x%x \n",
 		       info.timeout_cmd_id, info.timeout_cmd_act);
@@ -4713,17 +4521,19 @@ woal_dump_moal_hex(moal_handle * phandle, t_u8 * buf)
 	}
 
 	ptr += sprintf(ptr, "<--moal_handle-->\n");
-	ptr += sprintf(ptr, "moal_handle=%p, size=%d(0x%x)\n", phandle,
-		       sizeof(*phandle), sizeof(*phandle));
+	ptr += sprintf(ptr, "moal_handle=%p, size=%ld(0x%lx)\n", phandle,
+		       (long int)sizeof(*phandle),
+		       (long unsigned int)sizeof(*phandle));
 	ptr += woal_save_hex_dump(ROW_SIZE_16, phandle, sizeof(*phandle), MTRUE,
 				  ptr);
 	ptr += sprintf(ptr, "<--moal_handle End-->\n");
 
 	for (i = 0; i < phandle->priv_num; i++) {
 		ptr += sprintf(ptr, "<--moal_private(%d)-->\n", i);
-		ptr += sprintf(ptr, "moal_private=%p, size=%d(0x%x)\n",
-			       phandle->priv[i], sizeof(*(phandle->priv[i])),
-			       sizeof(*(phandle->priv[i])));
+		ptr += sprintf(ptr, "moal_private=%p, size=%ld(0x%lx)\n",
+			       phandle->priv[i],
+			       (long int)sizeof(*(phandle->priv[i])),
+			       (long unsigned int)sizeof(*(phandle->priv[i])));
 		ptr += woal_save_hex_dump(ROW_SIZE_16, phandle->priv[i],
 					  sizeof(*(phandle->priv[i])), MTRUE,
 					  ptr);
@@ -4736,21 +4546,20 @@ woal_dump_moal_hex(moal_handle * phandle, t_u8 * buf)
 /**
  *  @brief This function dump mlan hex to file
  *
- *  @param phandle   A pointer to moal_handle
+ *  @param priv   A pointer to moal_private structure
  *  @param buf       A pointer to buffer
  *
  *  @return          The length of this log
  */
 static int
-woal_dump_mlan_hex(moal_handle * phandle, t_u8 * buf)
+woal_dump_mlan_hex(moal_private * priv, t_u8 * buf)
 {
 	char *ptr = (char *)buf;
 	int i;
 
 	ENTER();
 
-	if (!phandle || !buf ||
-	    woal_get_debug_info(phandle->pmlan_adapter, MOAL_CMD_WAIT, &info)) {
+	if (!buf || !priv || woal_get_debug_info(priv, MOAL_CMD_WAIT, &info)) {
 		PRINTM(MMSG, "%s: can't retreive info\n", __func__);
 		LEAVE();
 		return 0;
@@ -4809,12 +4618,13 @@ woal_dump_drv_info(moal_handle * phandle)
 				       (phandle, MLAN_BSS_ROLE_ANY), pos);
 
 	pos += woal_dump_moal_hex(phandle, pos);
-	pos += woal_dump_mlan_hex(phandle, pos);
+	pos += woal_dump_mlan_hex(woal_get_priv(phandle, MLAN_BSS_ROLE_ANY),
+				  pos);
 
-	PRINTM(MMSG, "Drv info total bytes = %d (0x%x)\n", pos - drv_buf,
-	       pos - drv_buf);
+	PRINTM(MMSG, "Drv info total bytes = %ld (0x%lx)\n",
+	       (long int)(pos - drv_buf), (long unsigned int)(pos - drv_buf));
 
-	pfile = filp_open("/data/file_drv_info", O_CREAT | O_RDWR, 0644);
+	pfile = filp_open("/data/log/file_drv_info", O_CREAT | O_RDWR, 0644);
 	if (IS_ERR(pfile)) {
 		pfile = filp_open("/var/file_drv_info", O_CREAT | O_RDWR, 0644);
 	}
@@ -4849,13 +4659,13 @@ done:
 #define DEBUG_DUMP_START_REG              0x64
 #define DEBUG_DUMP_END_REG                0x6a
 #define ITCM_SIZE                         0x60000
-#define SQRAM_SIZE                        0x7c000
+#define SQRAM_SIZE                        0x33000
 #define DTCM_SIZE                         0x14000
+#define SD8787_DTCM_SIZE                  0xA700
 
 /**
  *  @brief This function dump firmware memory to file
  *
-
  *  @param phandle   A pointer to moal_handle
  *
  *  @return         N/A
@@ -4897,7 +4707,10 @@ woal_dump_firmware_info(moal_handle * phandle)
 		PRINTM(MERROR, "Error: vmalloc ITCM buffer failed!!!\n");
 		goto done;
 	}
-	dtcm_size = DTCM_SIZE;
+	if (phandle->card_type == CARD_TYPE_SD8787)
+		dtcm_size = SD8787_DTCM_SIZE;
+	else
+		dtcm_size = DTCM_SIZE;
 	PRINTM(MMSG, "DTCM_SIZE=0x%x\n", dtcm_size);
 	ret = moal_vmalloc(phandle, dtcm_size + 1, (t_u8 **) & DTCM_Ptr);
 	if ((ret != MLAN_STATUS_SUCCESS) || !DTCM_Ptr) {
@@ -5012,7 +4825,7 @@ woal_dump_firmware_info(moal_handle * phandle)
 
 	moal_get_system_time(phandle, &sec, &usec);
 	/* TODO file path should be config */
-	pfileITCM = filp_open("/data/file_ITCM", O_CREAT | O_RDWR, 0644);
+	pfileITCM = filp_open("/data/log/file_ITCM", O_CREAT | O_RDWR, 0644);
 	if (IS_ERR(pfileITCM)) {
 		PRINTM(MMSG,
 		       "Now Start to save all the outputs to the /var directory: %u.%06u, please wait...\n",
@@ -5026,9 +4839,9 @@ woal_dump_firmware_info(moal_handle * phandle)
 		       "Now Start to save all the outputs to the /data directory: %u.%06u, please wait...\n",
 		       sec, usec);
 		pfileDTCM =
-			filp_open("/data/file_DTCM", O_CREAT | O_RDWR, 0644);
+			filp_open("/data/log/file_DTCM", O_CREAT | O_RDWR, 0644);
 		pfileSQRAM =
-			filp_open("/data/file_SQRAM", O_CREAT | O_RDWR, 0644);
+			filp_open("/data/log/file_SQRAM", O_CREAT | O_RDWR, 0644);
 	}
 	if (IS_ERR(pfileITCM)) {
 		PRINTM(MMSG, "Create ITCM file failed\n");
@@ -5251,6 +5064,70 @@ woal_moal_debug_info(moal_private * priv, moal_handle * handle, u8 flag)
 }
 
 /**
+ *    @brief Download power table to firmware for a specific country
+ *
+ *    @param priv         A pointer to moal_private
+ *    @param country      ISO 3166-1 alpha-2 country code
+ *
+ *    @return             MLAN_STATUS_SUCCESS or MLAN_STATUS_FAILURE
+ */
+mlan_status
+woal_request_country_power_table(moal_private * priv, char *country)
+{
+	mlan_status ret = MLAN_STATUS_SUCCESS;
+	moal_handle *handle = NULL;
+	char country_name[] = "txpower_XX.bin";
+	char file_path[256];
+	char *last_slash = NULL;
+
+	ENTER();
+
+	if (!priv || !priv->phandle) {
+		PRINTM(MERROR, "Priv or handle is null\n");
+		LEAVE();
+		return MLAN_STATUS_FAILURE;
+	}
+
+	if (!country) {
+		PRINTM(MERROR, "Country is null\n");
+		LEAVE();
+		return MLAN_STATUS_FAILURE;
+	}
+
+	handle = priv->phandle;
+
+	/* Replace XX with ISO 3166-1 alpha-2 country code */
+	strncpy(strstr(country_name, "XX"), country, strlen(country));
+
+	memset(file_path, 0, sizeof(file_path));
+	/* file_path should be Null terminated */
+	if (fw_name && (strlen(fw_name) < sizeof(file_path))) {
+		strncpy(file_path, fw_name, strlen(fw_name));
+		last_slash = strrchr(file_path, '/');
+		if (last_slash)
+			memset(last_slash + 1, 0,
+			       sizeof(file_path) - 1 - (last_slash -
+							file_path));
+		else
+			memset(file_path, 0, sizeof(file_path));
+	} else {
+		strncpy(file_path, "mrvl/", sizeof(file_path));
+	}
+	txpwrlimit_cfg = strncat(file_path, country_name,
+				 sizeof(file_path) - strlen(file_path));
+
+	if (MLAN_STATUS_SUCCESS !=
+	    woal_set_user_init_data(handle, COUNTRY_POWER_TABLE)) {
+		PRINTM(MFATAL, "Download power table to firmware failed\n");
+		ret = MLAN_STATUS_FAILURE;
+	}
+
+	txpwrlimit_cfg = NULL;
+	LEAVE();
+	return ret;
+}
+
+/**
  *  @brief This workqueue function handles rx_process
  *
  *  @param work    A pointer to work_struct
@@ -5365,7 +5242,7 @@ woal_interrupt(moal_handle * handle)
 
 /**
  * @brief This function adds the card. it will probe the
- * 		card, allocate the mlan_private and initialize the device.
+ *      card, allocate the mlan_private and initialize the device.
  *
  *  @param card    A pointer to card
  *
@@ -5530,9 +5407,8 @@ woal_add_card(void *card)
 	woal_create_thread(woal_reassociation_thread,
 			   &handle->reassoc_thread, "woal_reassoc_service");
 
-	while (!handle->reassoc_thread.pid) {
+	while (!handle->reassoc_thread.pid)
 		woal_sched_timeout(2);
-	}
 #endif /* REASSOCIATION */
 
 	/* Register the device. Fill up the private data structure with
@@ -5568,20 +5444,17 @@ err_init_fw:
 err_registerdev:
 	handle->surprise_removed = MTRUE;
 #ifdef REASSOCIATION
-	if (handle->reassoc_thread.pid) {
+	if (handle->reassoc_thread.pid)
 		wake_up_interruptible(&handle->reassoc_thread.wait_q);
-	}
 	/* waiting for main thread quit */
-	while (handle->reassoc_thread.pid) {
+	while (handle->reassoc_thread.pid)
 		woal_sched_timeout(2);
-	}
 #endif /* REASSOCIATION */
 	woal_terminate_workqueue(handle);
 err_kmalloc:
 	woal_free_moal_handle(handle);
-	if (index < MAX_MLAN_ADAPTER) {
+	if (index < MAX_MLAN_ADAPTER)
 		m_handle[index] = NULL;
-	}
 	((struct sdio_mmc_card *)card)->handle = NULL;
 err_handle:
 	MOAL_REL_SEMAPHORE(&AddRemoveCardSem);
@@ -5685,9 +5558,8 @@ woal_remove_card(void *card)
 		wake_up_interruptible(&handle->reassoc_thread.wait_q);
 
 	/* waiting for main thread quit */
-	while (handle->reassoc_thread.pid) {
+	while (handle->reassoc_thread.pid)
 		woal_sched_timeout(2);
-	}
 #endif /* REASSOCIATION */
 
 #ifdef CONFIG_PROC_FS
@@ -5717,7 +5589,7 @@ exit_sem_err:
 /**
  *  @brief This function switch the drv_mode
  *
- *  @param handle    A pointer to moal_handle structure
+ *  @param handle   A pointer to moal_handle structure
  *  @param mode     new drv_mode to switch.
  *
  *  @return        MLAN_STATUS_SUCCESS /MLAN_STATUS_FAILURE /MLAN_STATUS_PENDING
@@ -5825,13 +5697,10 @@ woal_init_module(void)
 
 	PRINTM(MMSG, "wlan: Loading MWLAN driver\n");
 	/* Init the wlan_private pointer array first */
-	for (index = 0; index < MAX_MLAN_ADAPTER; index++) {
+	for (index = 0; index < MAX_MLAN_ADAPTER; index++)
 		m_handle[index] = NULL;
-	}
 	/* Init mutex */
 	MOAL_INIT_SEMAPHORE(&AddRemoveCardSem);
-
-	wifi_add_dev();
 
 	/* Register with bus */
 	ret = woal_bus_register();
@@ -5952,7 +5821,6 @@ exit_sem_err:
 	/* Unregister from bus */
 	woal_bus_unregister();
 	PRINTM(MMSG, "wlan: Driver unloaded\n");
-	wifi_del_dev();
 
 	LEAVE();
 }
@@ -5990,6 +5858,9 @@ MODULE_PARM_DESC(fw_name, "Firmware name");
 module_param(req_fw_nowait, int, 0);
 MODULE_PARM_DESC(req_fw_nowait,
 		 "0: Use request_firmware API; 1: Use request_firmware_nowait API");
+module_param(fw_crc_check, int, 1);
+MODULE_PARM_DESC(fw_crc_check,
+		 "1: Enable FW download CRC check (default); 0: Disable FW download CRC check");
 module_param(mac_addr, charp, 0);
 MODULE_PARM_DESC(mac_addr, "MAC address");
 #ifdef MFG_CMD_SUPPORT
@@ -6040,6 +5911,9 @@ MODULE_PARM_DESC(max_tx_buf, "Maximum Tx buffer size (2048/4096/8192)");
 #ifdef SDIO_SUSPEND_RESUME
 module_param(pm_keep_power, int, 1);
 MODULE_PARM_DESC(pm_keep_power, "1: PM keep power; 0: PM no power");
+module_param(shutdown_hs, int, 0);
+MODULE_PARM_DESC(shutdown_hs,
+		 "1: Enable HS when shutdown; 0: No HS when shutdown");
 #endif
 #if defined(STA_SUPPORT)
 module_param(cfg_11d, int, 0);
@@ -6055,9 +5929,6 @@ MODULE_PARM_DESC(txpwrlimit_cfg,
 		 "Set configuration data of Tx power limitation");
 module_param(init_hostcmd_cfg, charp, 0);
 MODULE_PARM_DESC(init_hostcmd_cfg, "Init hostcmd file name");
-module_param(minicard_pwrup, int, 1);
-MODULE_PARM_DESC(minicard_pwrup,
-		 "1: Driver load clears PDn/Rst, unload sets (default); 0: Don't do this.");
 module_param(cfg80211_wext, int, 0);
 MODULE_PARM_DESC(cfg80211_wext,
 #ifdef STA_WEXT

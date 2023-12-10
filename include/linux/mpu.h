@@ -70,6 +70,7 @@ enum ext_slave_id {
 	COMPASS_ID_LSM303DLH,
 	COMPASS_ID_LSM303DLM,
 	COMPASS_ID_MMC314X,
+	COMPASS_ID_MMC328X,
 	COMPASS_ID_HSCDTD002B,
 	COMPASS_ID_HSCDTD004A,
 
@@ -103,6 +104,7 @@ struct mpu_platform_data {
 	__u16 secondary_i2c_addr;
 	__s8 secondary_orientation[9];
 	__u8 key[16];
+	int (*set_power) (int);
 };
 
 #endif	/* __MPU_H_ */

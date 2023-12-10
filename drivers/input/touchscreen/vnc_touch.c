@@ -21,11 +21,14 @@
 #include <linux/proc_fs.h>
 #include <linux/fb.h>
 
+#include <asm/irq.h>
+#include <mach/hardware.h>
+
 #include <linux/uaccess.h>
 
 
 
-#define VNC_DEBUG 1
+#define VNC_DEBUG 0
 #if VNC_DEBUG
 #define dbg(format, arg...) printk(KERN_INFO"vnc_driver: " format "\n", ## arg)
 #else
@@ -53,9 +56,9 @@ struct vnc_ts_data{
 };
 
  struct ts_data {
-	u32 i1;
-	u32 i2;
-	u32 i3;
+	int i1;
+	int i2;
+	int i3;
  };
 
 static struct vnc_ts_data *vnc_td;
@@ -63,14 +66,14 @@ static struct input_dev *vnc_ts_input_dev;
 static void vnc_ts_handler(u8 pen_state, u16 tem_x, u16 tem_y);
 
 
-static ssize_t vnc_ts_proc_write(struct file	*file,
+static int vnc_ts_proc_write(struct file	*file,
 	const char __user	*buffer,
-	size_t	count,
-	loff_t	*data) {
+	unsigned long	count,
+	void	*data) {
 	struct ts_data ts;
 
 	if (count != sizeof(struct ts_data)) {
-		dbg("size error %zd of %zd\n", count, sizeof(struct ts_data));
+		dbg("size error %d of %d\n", count, sizeof(struct ts_data));
 		return -EINVAL;
 	}
 
@@ -153,10 +156,6 @@ static void vnc_ts_close(struct input_dev *idev)
 		spin_unlock_irqrestore(&vnc_td->ts_lock, flags);
 }
 
-static const struct file_operations vnc_ts_proc_fops = {
-	.write	=	vnc_ts_proc_write,
-};
-
 static int vnc_ts_probe(struct platform_device *pdev)
 {
 	int iResX = 0;
@@ -219,7 +218,10 @@ static int vnc_ts_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	vnc_ts_proc_entry = proc_create("driver/vnc_ts", 0, NULL, &vnc_ts_proc_fops);
+	vnc_ts_proc_entry = create_proc_entry("driver/vnc_ts", 0, NULL);
+	if (vnc_ts_proc_entry)
+		vnc_ts_proc_entry->write_proc = vnc_ts_proc_write;
+
 
 	return 0;
 
@@ -235,22 +237,48 @@ static int vnc_ts_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static const struct of_device_id vnc_ts_of_match[] = {
-	{ .compatible = "vnc-ts", },
-	{ },
-};
-MODULE_DEVICE_TABLE(of, vnc_ts_of_match);
+#if CONFIG_PM
+static int vnc_ts_resume(struct platform_device *pdev)
+{
+	dbg("%s: enter", __func__);
+	vnc_td->suspended = 0;
+	return 0;
+}
+
+static int vnc_ts_suspend(struct platform_device *pdev, pm_message_t state)
+{
+	dbg("%s: enter", __func__);
+	/*vnc_td->suspended = 1;*/
+	return 0;
+}
+#else
+#define vnc_ts_resume NULL
+#define vnc_ts_suspend NULL
+#endif
 
 static struct platform_driver vnc_ts_driver = {
 	.driver = {
 		.name = "vnc-ts",
-		.owner = THIS_MODULE,
-		.of_match_table = vnc_ts_of_match,
 	},
 	.probe = vnc_ts_probe,
 	.remove = vnc_ts_remove,
+	.resume = vnc_ts_resume,
+	.suspend = vnc_ts_suspend,
 };
-module_platform_driver(vnc_ts_driver);
+
+static int __init vnc_ts_init(void)
+{
+	dbg("%s: enter", __func__);
+	return platform_driver_register(&vnc_ts_driver);
+}
+
+static void __exit vnc_ts_exit(void)
+{
+	dbg("%s: enter", __func__);
+	platform_driver_unregister(&vnc_ts_driver);
+}
+
+late_initcall(vnc_ts_init);
 
 MODULE_AUTHOR("Israel, Davidenko <israel.davidenko@marvell.com>");
 MODULE_DESCRIPTION("vnc touch screen driver");

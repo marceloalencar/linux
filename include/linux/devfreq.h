@@ -166,7 +166,6 @@ struct devfreq_governor {
  *			"devfreq_monitor" executions to reevaluate
  *			frequency/voltage of the device. Set by
  *			profile's polling_ms interval.
- * @freq_table	The frequency table that device supports
  * @data	Private data of the governor. The devfreq framework does not
  *		touch this.
  * @being_removed	a flag to mark that this object is being removed in
@@ -206,8 +205,10 @@ struct devfreq {
 
 	unsigned long min_freq;
 	unsigned long max_freq;
-	struct notifier_block qos_nb;
+	struct notifier_block qos_min_nb;
+	struct notifier_block qos_max_nb;
 	unsigned long qos_min_freq;
+	unsigned long qos_max_freq;
 	bool qos_use_max;
 };
 
@@ -258,17 +259,18 @@ struct devfreq_simple_ondemand_data {
 };
 #endif
 
-#if IS_ENABLED(CONFIG_DEVFREQ_GOV_THROUGHPUT)
+#ifdef CONFIG_DEVFREQ_GOV_THROUGHPUT
+extern const struct devfreq_governor devfreq_throughput;
+
 struct throughput_threshold {
 	unsigned int up;
 	unsigned int down;
 };
-
 struct devfreq_throughput_data {
 	unsigned int upthreshold;
 	unsigned int downdifferential;
 	u32 table_len;
-	u32 *freq_table;        /* unit Khz */
+	u32 *freq_table;	/* unit Khz */
 	struct throughput_threshold *throughput_table;
 };
 #endif
@@ -304,6 +306,13 @@ static int devfreq_unregister_opp_notifier(struct device *dev,
 {
 	return -EINVAL;
 }
+
+static void devfreq_set_freq_table(struct devfreq *devfreq,
+				   struct devfreq_frequency_table *table)
+{
+	return;
+}
+
 
 #define devfreq_powersave	NULL
 #define devfreq_performance	NULL

@@ -50,8 +50,6 @@ Change log:
 #define UAP_SNMP_MIB        7
 /** domain info subcommand */
 #define UAP_DOMAIN_INFO     8
-/** TX beamforming configuration */
-#define UAP_TX_BF_CFG       9
 #ifdef DFS_TESTING_SUPPORT
 /** dfs testing subcommand */
 #define UAP_DFS_TESTING     10
@@ -65,9 +63,6 @@ Change log:
 #define UAP_MGMT_FRAME_CONTROL  13
 
 #define UAP_TX_RATE_CFG         14
-
-/** Subcommand ID to set/get antenna configuration */
-#define UAP_ANTENNA_CFG         15
 
 /** Private command ID to Power Mode */
 #define	UAP_POWER_MODE			(SIOCDEVPRIVATE + 3)
@@ -115,18 +110,6 @@ typedef struct _tx_rate_cfg_t {
     /** Rate bitmap */
 	t_u16 bitmap_rates[MAX_BITMAP_RATES_SIZE];
 } tx_rate_cfg_t;
-
-/** ant_cfg structure */
-typedef struct _ant_cfg_t {
-   /** Subcommand */
-	int subcmd;
-   /** Action */
-	int action;
-   /** TX mode configured */
-	int tx_mode;
-   /** RX mode configured */
-	int rx_mode;
-} ant_cfg_t;
 
 /** Private command ID to set wapi info */
 #define	UAP_WAPI_MSG		(SIOCDEVPRIVATE + 10)
@@ -255,13 +238,6 @@ typedef struct _fw_info {
     /** Region Code */
 	t_u16 region_code;
 } fw_info;
-
-typedef struct _tx_bf_cfg_para_hdr {
-    /** Sub command */
-	t_u32 subcmd;
-    /** Action: Set/Get */
-	t_u32 action;
-} tx_bf_cfg_para_hdr;
 
 /** sdcmd52rw parameters */
 typedef struct _sdcmd52_para {

@@ -18,7 +18,6 @@
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <linux/usb/composite.h>
-#include <linux/workqueue.h>
 
 #include "pxa910_u_serial.h"
 #include "gadget_chips.h"
@@ -104,7 +103,7 @@ pxa910_f_acm *pxa910_port_to_acm(struct pxa910_gserial *p)
 
 static struct usb_interface_assoc_descriptor
 pxa910_acm_iad_descriptor = {
-	.bLength =		sizeof(pxa910_acm_iad_descriptor),
+	.bLength =		sizeof pxa910_acm_iad_descriptor,
 	.bDescriptorType =	USB_DT_INTERFACE_ASSOCIATION,
 
 	/* .bFirstInterface =	DYNAMIC, */
@@ -263,7 +262,7 @@ static struct usb_endpoint_descriptor pxa910_acm_ss_out_desc = {
 };
 
 static struct usb_ss_ep_comp_descriptor pxa910_acm_ss_bulk_comp_desc = {
-	.bLength =              sizeof(pxa910_acm_ss_bulk_comp_desc),
+	.bLength =              sizeof pxa910_acm_ss_bulk_comp_desc,
 	.bDescriptorType =      USB_DT_SS_ENDPOINT_COMP,
 };
 
@@ -677,8 +676,8 @@ pxa910_acm_bind(struct usb_configuration *c, struct usb_function *f)
 	acm->notify_req->context = acm;
 
 	/* copy descriptors */
-	f->fs_descriptors = usb_copy_descriptors(pxa910_acm_fs_function);
-	if (!f->fs_descriptors)
+	f->descriptors = usb_copy_descriptors(pxa910_acm_fs_function);
+	if (!f->descriptors)
 		goto fail;
 
 	/* support all relevant hardware speeds... we expect that when
@@ -744,7 +743,7 @@ pxa910_acm_unbind(struct usb_configuration *c, struct usb_function *f)
 		usb_free_descriptors(f->hs_descriptors);
 	if (gadget_is_superspeed(c->cdev->gadget))
 		usb_free_descriptors(f->ss_descriptors);
-	usb_free_descriptors(f->fs_descriptors);
+	usb_free_descriptors(f->descriptors);
 	pxa910_gs_free_req(acm->notify, acm->notify_req);
 	kfree(acm);
 }
@@ -805,7 +804,7 @@ int pxa910_acm_bind_config(struct usb_configuration *c, u8 port_num)
 	}
 
 	/* allocate and initialize one new instance */
-	acm = kzalloc(sizeof(*acm), GFP_KERNEL);
+	acm = kzalloc(sizeof *acm, GFP_KERNEL);
 	if (!acm)
 		return -ENOMEM;
 
@@ -835,7 +834,7 @@ int pxa910_acm_bind_config(struct usb_configuration *c, u8 port_num)
 	return status;
 }
 
-int gs_marvell_modem_send(const unsigned char *buf,
+int gs_marvell_modem_send(const unsigned char *buf, \
 				int count, unsigned char cid)
 {
 	int buf_avail = 0;
@@ -853,7 +852,7 @@ int gs_marvell_modem_send(const unsigned char *buf,
 
 	spin_lock_irqsave(&port->port_lock, flags);
 
-	tty = port->port.tty;
+	tty = port->port_tty;
 
 	if (tty == NULL || tty->driver_data == NULL || port->port_usb == NULL) {
 		spin_unlock_irqrestore(&port->port_lock, flags);
@@ -903,7 +902,7 @@ int gs_marvell_modem_send(const unsigned char *buf,
 				p_port_send = &port->port_usb->port_send;
 			} else {
 				p_port_send = NULL;
-				pr_info("%s: usb port is released.\n",
+				printk(KERN_INFO "%s: usb port is released.\n",
 						__func__);
 				spin_unlock_irqrestore(&port->port_lock, flags);
 				break;
@@ -917,7 +916,7 @@ int gs_marvell_modem_send(const unsigned char *buf,
 			/* from enter sleep to wake up,
 			   usb connection could be changed */
 			if (!port->port_usb) {
-				pr_info("%s: usb port is released.\n",
+				printk(KERN_INFO "%s: usb port is released.\n",
 						__func__);
 				break;
 			}
@@ -925,7 +924,8 @@ int gs_marvell_modem_send(const unsigned char *buf,
 				buf_avail = pxa910_gs_buf_space_avail(
 						&port->port_write_buf);
 
-				pr_info("%s: cannot send the packet over 10s! (%d)\n",
+				printk(KERN_INFO "%s: cannot send the"\
+						"packet over 10s! (%d)\n",
 						 __func__, buf_avail);
 				log_count = 0;
 			}
@@ -936,7 +936,7 @@ break_out:
 
 		return (b - buf) ? b - buf : retval;
 	} else
-		pr_err("Dropped data packet\n");
+		printk(KERN_ERR "Dropped data packet\n");
 	return 0;
 }
 EXPORT_SYMBOL(gs_marvell_modem_send);
@@ -988,7 +988,7 @@ int gs_marvell_modem_send_to_atcmdsrv(char *buf, int count)
 
 	spin_lock_irqsave(&port->port_lock, flags);
 
-	tty = port->port.tty;
+	tty = port->port_tty;
 
 	if (tty == NULL || tty->driver_data == NULL || port->port_usb == NULL) {
 		spin_unlock_irqrestore(&port->port_lock, flags);
@@ -1006,11 +1006,11 @@ int gs_marvell_modem_send_to_atcmdsrv(char *buf, int count)
 
 	if (modem_state != MODEM_CONTROL_MODE) {
 
-		count = tty_insert_flip_string(tty->port, buf, count);
+		count = tty_insert_flip_string(tty, buf, count);
 
 		if (count) {
 
-			tty_flip_buffer_push(tty->port);
+			tty_flip_buffer_push(tty);
 
 			wake_up_interruptible(&tty->read_wait);
 
@@ -1069,7 +1069,7 @@ static void gs_marvell_modem_rx_push(unsigned long _port)
 
 	/* hand any queued data to the tty */
 	spin_lock_irq(&port->port_lock);
-	tty = port->port.tty;
+	tty = port->port_tty;
 	while (!list_empty(queue)) {
 		struct usb_request *req;
 
@@ -1092,7 +1092,7 @@ static void gs_marvell_modem_rx_push(unsigned long _port)
 
 		default:
 			/* presumably a transient fault */
-			pr_warn("%d: unexpected RX status %d\n",
+			pr_warning(PREFIX "%d: unexpected RX status %d\n",
 				   port->port_num, req->status);
 			/* FALLTHROUGH */
 		case 0:
@@ -1117,7 +1117,8 @@ static void gs_marvell_modem_rx_push(unsigned long _port)
 			if (size >= 3) {
 				if ((packet[0] == '+') && (packet[1] == '+')
 				    && (packet[2] == '+')) {
-					pr_err("received escape charaters +++\n");
+					printk(KERN_ERR
+					    "received escape charaters +++\n");
 					if (acm->time_stamp -
 					    (now.tv_sec * 1000000000L +
 					     now.tv_nsec) >= 1000000000L) {
@@ -1146,7 +1147,7 @@ static void gs_marvell_modem_rx_push(unsigned long _port)
 					    now.tv_nsec;
 				}
 				goto recycle;
-			} else if (acm->modem_state ==
+			} else if (acm->modem_state == \
 					MODEM_DATA_MODE_OVER_CSD) {
 				if (gs_marvell_modem_rx_csd_callback !=
 				    (marvell_modem_rx_callback) NULL) {
@@ -1160,7 +1161,7 @@ static void gs_marvell_modem_rx_push(unsigned long _port)
 				}
 				goto recycle;
 			}
-			count = tty_insert_flip_string(tty->port, packet, size);
+			count = tty_insert_flip_string(tty, packet, size);
 			if (count)
 				do_push = true;
 			if (count != size) {
@@ -1182,12 +1183,12 @@ recycle:
 	 */
 	if (tty && do_push) {
 		spin_unlock_irq(&port->port_lock);
-		tty_flip_buffer_push(tty->port);
+		tty_flip_buffer_push(tty);
 		wake_up_interruptible(&tty->read_wait);
 		spin_lock_irq(&port->port_lock);
 
 		/* tty may have been closed */
-		tty = port->port.tty;
+		tty = port->port_tty;
 	}
 
 	/* We want our data queue to become empty ASAP, keeping data
@@ -1203,8 +1204,8 @@ recycle:
 			if (do_push)
 				tasklet_schedule(&port->push);
 			else
-				pr_warn("%d: RX not scheduled?\n",
-						port->port_num);
+				pr_warning(PREFIX "%d: RX not scheduled?\n",
+					   port->port_num);
 		}
 	}
 
@@ -1215,7 +1216,8 @@ recycle:
 	spin_unlock_irq(&port->port_lock);
 }
 
-static int gs_marvell_modem_port_alloc(unsigned port_num,
+static int __init
+gs_marvell_modem_port_alloc(unsigned port_num,
 			    struct usb_cdc_line_coding *coding)
 {
 	struct pxa910_gs_port *port;
@@ -1224,8 +1226,8 @@ static int gs_marvell_modem_port_alloc(unsigned port_num,
 	if (port == NULL)
 		return -ENOMEM;
 
-	tty_port_init(&port->port);
 	spin_lock_init(&port->port_lock);
+	init_waitqueue_head(&port->close_wait);
 	init_waitqueue_head(&port->drain_wait);
 
 	tasklet_init(&port->push, gs_marvell_modem_rx_push,
@@ -1237,8 +1239,6 @@ static int gs_marvell_modem_port_alloc(unsigned port_num,
 
 	port->port_num = port_num;
 	port->port_line_coding = *coding;
-	port->tx_wq = create_singlethread_workqueue("modem_gadget_tx");
-	INIT_WORK(&port->tx_work, pxa910_gs_tx_worker);
 	pxa910_ports[port_num].port = port;
 
 	return 0;
@@ -1401,13 +1401,10 @@ int pxa910_modem_gserial_setup(struct usb_gadget *g, unsigned count)
 	/* ... and sysfs class devices, so mdev/udev make /dev/ttyGS* */
 	for (i = 0; i < count; i++) {
 		struct device *tty_dev;
-		struct pxa910_gs_port *port =
-			pxa910_ports[GS_MODEM_PORT_BASE + i].port;
 
-		tty_dev = tty_port_register_device(&port->port,
-			gs_modem_tty_driver, i, &g->dev);
+		tty_dev = tty_register_device(gs_modem_tty_driver, i, &g->dev);
 		if (IS_ERR(tty_dev))
-			pr_warn("%s: no classdev for port %d, err %ld\n",
+			pr_warning("%s: no classdev for port %d, err %ld\n",
 				   __func__, i, PTR_ERR(tty_dev));
 	}
 
@@ -1443,6 +1440,10 @@ void pxa910_modem_gserial_cleanup(void)
 	if (!gs_modem_tty_driver)
 		return;
 
+	/* start sysfs and /dev/ttyGS* node removal */
+	for (i = 0; i < n_modem_ports; i++)
+		tty_unregister_device(gs_modem_tty_driver, i);
+
 	for (i = 0; i < n_modem_ports; i++) {
 		/* prevent new opens */
 		mutex_lock(&pxa910_ports[GS_MODEM_PORT_BASE + i].lock);
@@ -1451,16 +1452,13 @@ void pxa910_modem_gserial_cleanup(void)
 		mutex_unlock(&pxa910_ports[GS_MODEM_PORT_BASE + i].lock);
 
 		tasklet_kill(&port->push);
-		destroy_workqueue(port->tx_wq);
+
 		/* wait for old opens to finish */
-		wait_event(port->port.close_wait, pxa910_gs_closed(port));
+		wait_event(port->close_wait, pxa910_gs_closed(port));
 
 		WARN_ON(port->port_usb != NULL);
 
-		tty_port_destroy(&port->port);
 		kfree(port);
-
-		tty_unregister_device(gs_modem_tty_driver, i);
 	}
 	n_modem_ports = 0;
 

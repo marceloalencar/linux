@@ -125,6 +125,7 @@ Change log:
 #define PRIV_CMD_MEMRDWR        "memrdwr"
 #define PRIV_CMD_SDCMD52RW      "sdcmd52rw"
 #define PRIV_CMD_ARPFILTER      "arpfilter"
+#define PRIV_CMD_HOTSPOTCFG     "hotspotcfg"
 #define PRIV_CMD_MGMT_FRAME_CTRL  "mgmtframectrl"
 #define PRIV_CMD_QCONFIG        "qconfig"
 #define PRIV_CMD_ADDTS          "addts"
@@ -141,6 +142,9 @@ Change log:
 #endif
 /** Private command: Verext */
 #define PRIV_CMD_VEREXT    	    "verext"
+#if defined(STA_SUPPORT)
+#define PRIV_CMD_RADIO_CTRL     "radioctrl"
+#endif
 #define PRIV_CMD_WMM_CFG        "wmmcfg"
 #if defined(STA_SUPPORT)
 #define PRIV_CMD_11D_CFG        "11dcfg"
@@ -155,7 +159,6 @@ Change log:
 #define PRIV_CMD_AUTH_TYPE          "authtype"
 #endif
 #define PRIV_CMD_POWER_CONS         "powercons"
-#define PRIV_CMD_HT_STREAM_CFG      "htstreamcfg"
 #define PRIV_CMD_THERMAL            "thermal"
 #define PRIV_CMD_BCN_INTERVAL       "bcninterval"
 #ifdef STA_SUPPORT
@@ -165,7 +168,6 @@ Change log:
 #define PRIV_CMD_PMFCFG         "pmfcfg"
 #endif
 #define PRIV_CMD_INACTIVITYTO   "inactivityto"
-#define PRIV_CMD_ATIM_WINDOW    "atimwindow"
 #define PRIV_CMD_AMSDU_AGGR_CTRL    "amsduaggrctrl"
 #define PRIV_CMD_TX_BF_CAP          "httxbfcap"
 #define PRIV_CMD_SDIO_CLOCK         "sdioclock"
@@ -180,17 +182,12 @@ Change log:
 #define PRIV_CMD_ANT_CFG            "antcfg"
 #define PRIV_CMD_SYSCLOCK       "sysclock"
 #define PRIV_CMD_ADHOC_AES      "adhocaes"
+#define PRIV_CMD_GET_KEY        "getkey"
 #define PRIV_CMD_ASSOCIATE      "associate"
-#define PRIV_CMD_TX_BF_CFG      "httxbfcfg"
 #define PRIV_CMD_PORT_CTRL      "port_ctrl"
 #define PRIV_CMD_PB_BYPASS      "pb_bypass"
 #define PRIV_CMD_SD_CMD53_RW        "sdcmd53rw"
 #if defined(WIFI_DIRECT_SUPPORT)
-#if defined(UAP_CFG80211)
-#if LINUX_VERSION_CODE >= WIFI_DIRECT_KERNEL_VERSION
-#define PRIV_CMD_NOA_CFG            "noacfg"
-#endif
-#endif
 #endif
 
 /** Private command ID for Android default commands */

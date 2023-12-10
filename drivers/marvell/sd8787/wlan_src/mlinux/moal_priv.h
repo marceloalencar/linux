@@ -58,8 +58,6 @@ Change log:
 #endif
 /** Private command ID to set/get beacon interval */
 #define WOAL_BEACON_INTERVAL        3
-/** Private command ID to set/get ATIM window */
-#define WOAL_ATIM_WINDOW            4
 /** Private command ID to get RSSI */
 #define WOAL_SIGNAL                 5
 /** Private command ID to set/get Deep Sleep mode */
@@ -124,9 +122,9 @@ Change log:
 /** Private command ID to turn on/off radio */
 #define WOAL_SET_RADIO              3
 /** Private command ID to enable WMM */
-#define WOAL_WMM_ENABLE	    	    4
+#define WOAL_WMM_ENABLE             4
 /** Private command ID to enable 802.11D */
-#define WOAL_11D_ENABLE	    	    5
+#define WOAL_11D_ENABLE             5
 /** Private command ID to set/get QoS configuration */
 #define WOAL_SET_GET_QOS_CFG        7
 #if defined(REASSOCIATION)
@@ -151,12 +149,12 @@ Change log:
 #endif
 /** Private command ID for set/get 11h local power constraint */
 #define WOAL_SET_GET_11H_LOCAL_PWR_CONSTRAINT 22
-/** Private command ID to set/get 11N HT stream configuration */
-#define WOAL_HT_STREAM_CFG          23
 /** Private command ID to set/get MAC control */
 #define WOAL_MAC_CONTROL            24
 /** Private command ID to get thermal value */
 #define WOAL_THERMAL                25
+/** Private command ID to set/get hs cfg param */
+#define WOAL_CFG_HOTSPOT          	26
 
 /** Private command ID to get log */
 #define WOALGETLOG                  (WOAL_IOCTL + 7)
@@ -178,8 +176,8 @@ Change log:
 /** Private command ID to get Traffic stream status */
 #define WOAL_WMM_TS_STATUS          5
 #define WOAL_IP_ADDRESS             7
-/** Private command ID to set/get TX bemaforming */
-#define WOAL_TX_BF_CFG              8
+/** Private command ID to get PTK/GTK */
+#define WOAL_GET_KEY                9
 
 /** Get log buffer size */
 #define GETLOG_BUFSIZE              512
@@ -362,11 +360,6 @@ static const struct iw_priv_args woal_private_args[] = {
 	 IW_PRIV_TYPE_INT | 1,
 	 "powercons"},
 	{
-	 WOAL_HT_STREAM_CFG,
-	 IW_PRIV_TYPE_INT | 1,
-	 IW_PRIV_TYPE_INT | 1,
-	 "htstreamcfg"},
-	{
 	 WOAL_MAC_CONTROL,
 	 IW_PRIV_TYPE_INT | 1,
 	 IW_PRIV_TYPE_INT | 1,
@@ -376,6 +369,11 @@ static const struct iw_priv_args woal_private_args[] = {
 	 IW_PRIV_TYPE_INT | 1,
 	 IW_PRIV_TYPE_INT | 1,
 	 "thermal"},
+	{
+	 WOAL_CFG_HOTSPOT,
+	 IW_PRIV_TYPE_INT | 1,
+	 IW_PRIV_TYPE_INT | 1,
+	 "hotspotcfg"},
 	{
 	 WOAL_SET_GET_SIXTEEN_INT,
 	 IW_PRIV_TYPE_INT | 16,
@@ -398,11 +396,6 @@ static const struct iw_priv_args woal_private_args[] = {
 	 IW_PRIV_TYPE_INT | 16,
 	 IW_PRIV_TYPE_INT | 16,
 	 "bcninterval"},
-	{
-	 WOAL_ATIM_WINDOW,
-	 IW_PRIV_TYPE_INT | 16,
-	 IW_PRIV_TYPE_INT | 16,
-	 "atimwindow"},
 	{
 	 WOAL_SIGNAL,
 	 IW_PRIV_TYPE_INT | 16,
@@ -564,6 +557,11 @@ static const struct iw_priv_args woal_private_args[] = {
 	 IW_PRIV_TYPE_CHAR | 256,
 	 "adhocaes"},
 	{
+	 WOAL_GET_KEY,
+	 IW_PRIV_TYPE_CHAR | 256,
+	 IW_PRIV_TYPE_CHAR | 256,
+	 "getkey"},
+	{
 	 WOAL_ASSOCIATE,
 	 IW_PRIV_TYPE_CHAR | 256,
 	 IW_PRIV_TYPE_CHAR | 256,
@@ -583,11 +581,6 @@ static const struct iw_priv_args woal_private_args[] = {
 	 IW_PRIV_TYPE_CHAR | 256,
 	 IW_PRIV_TYPE_CHAR | 256,
 	 "ipaddr"},
-	{
-	 WOAL_TX_BF_CFG,
-	 IW_PRIV_TYPE_CHAR | 256,
-	 IW_PRIV_TYPE_CHAR | 256,
-	 "httxbfcfg"},
 	{
 	 WOAL_SETNONE_GETTWELVE_CHAR,
 	 IW_PRIV_TYPE_NONE,

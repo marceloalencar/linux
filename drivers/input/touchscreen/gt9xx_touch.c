@@ -31,17 +31,14 @@
 #include <linux/input/mt.h>
 #include <linux/pm_runtime.h>
 #include <linux/i2c/gt9xx_touch.h>
-#include <linux/of_gpio.h>
-#include <linux/regulator/consumer.h>
 
-static const char *goodix_ts_name = "goodix_gt9xx_ts";
+static const char *goodix_ts_name = "Goodix GT9XX TouchScreen";
 static struct workqueue_struct *goodix_wq;
 struct i2c_client *i2c_connect_client;
 static u8 config[GTP_CONFIG_MAX_LENGTH + GTP_ADDR_LENGTH] = {
 	GTP_REG_CONFIG_DATA >> 8,
 	GTP_REG_CONFIG_DATA & 0xff
 };
-static bool regulator_en;
 
 #if GTP_HAVE_TOUCH_KEY
 static const u16 touch_key_array[] = GTP_KEY_TAB;
@@ -72,14 +69,14 @@ s32 gtp_i2c_read(struct i2c_client *client, u8 *buf, s32 len)
 	msgs[1].len   = len - GTP_ADDR_LENGTH;
 	msgs[1].buf   = &buf[GTP_ADDR_LENGTH];
 
-	while (retries < 3) {
+	while (retries < 5) {
 		ret = i2c_transfer(client->adapter, msgs, 2);
 		if (ret == 2)
 			break;
 		retries++;
 	}
 
-	if (retries >= 3) {
+	if (retries >= 5) {
 		GTP_DEBUG("I2C retry timeout, reset chip.");
 		gtp_reset_guitar(client, 10);
 	}
@@ -191,7 +188,6 @@ static void gtp_touch_up(struct goodix_ts_data *ts, s32 id)
 #if GTP_ICS_SLOT_REPORT
 	input_mt_slot(ts->input_dev, id);
 	input_report_abs(ts->input_dev, ABS_MT_TRACKING_ID, -1);
-	input_mt_sync_frame(ts->input_dev);
 	GTP_DEBUG("Touch id[%2d] release!", id);
 #else
 	input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
@@ -279,7 +275,7 @@ static void goodix_ts_work_func(struct work_struct *work)
 			touch_index |= (0x01 << id);
 		}
 
-		GTP_DEBUG("id=%d, touch_index=0x%x, pre_touch=0x%x\n",
+		GTP_DEBUG("id=%d, touch_index=0x%x, pre_touch=0x%x\n",\
 					id, touch_index, pre_touch);
 		for (i = 0; i < GTP_MAX_TOUCH; i++) {
 			if (touch_index & (0x01<<i)) {
@@ -360,9 +356,9 @@ static void gtp_int_sync(struct i2c_client *client, s32 ms)
 {
 	struct gtp_platform_data *gtp_data = client->dev.platform_data;
 
-	GTP_GPIO_OUTPUT(gtp_data->irq, 0);
+	GTP_GPIO_OUTPUT(GTP_INT_PORT(gtp_data->irq), 0);
 	GTP_MSLEEP(ms);
-	GTP_GPIO_AS_INT(gtp_data->irq);
+	GTP_GPIO_AS_INT(GTP_INT_PORT(gtp_data->irq));
 }
 
 void gtp_reset_guitar(struct i2c_client *client, s32 ms)
@@ -372,16 +368,16 @@ void gtp_reset_guitar(struct i2c_client *client, s32 ms)
 	GTP_DEBUG_FUNC();
 
 	/* begin select I2C slave addr */
-	GTP_GPIO_OUTPUT(gtp_data->reset, 0);
+	GTP_GPIO_OUTPUT(GTP_RST_PORT(gtp_data->reset), 0);
 	GTP_MSLEEP(ms);
-	GTP_GPIO_OUTPUT(gtp_data->irq, client->addr == 0x14);
+	GTP_GPIO_OUTPUT(GTP_INT_PORT(gtp_data->irq), client->addr == 0x14);
 
 	GTP_MSLEEP(2);
-	GTP_GPIO_OUTPUT(gtp_data->reset, 1);
+	GTP_GPIO_OUTPUT(GTP_RST_PORT(gtp_data->reset), 1);
 
 	/* must > 3ms */
 	GTP_MSLEEP(6);
-	GTP_GPIO_AS_INPUT(gtp_data->reset);
+	GTP_GPIO_AS_INPUT(GTP_RST_PORT(gtp_data->reset));
 	/* end select I2C slave addr */
 
 	gtp_int_sync(client, 50);
@@ -414,19 +410,18 @@ static s32 gtp_init_panel(struct goodix_ts_data *ts)
 		if (cfg_info_len[i] > ts->gtp_cfg_len)
 			ts->gtp_cfg_len = cfg_info_len[i];
 	}
-	GTP_DEBUG("len1=%d, len2=%d, len3=%d, send_len:%d", cfg_info_len[0],
+	GTP_DEBUG("len1=%d, len2=%d, len3=%d, send_len:%d", cfg_info_len[0], \
 			cfg_info_len[1], cfg_info_len[2], ts->gtp_cfg_len);
 
 	if ((!cfg_info_len[1]) && (!cfg_info_len[2]))
 		rd_cfg_buf[GTP_ADDR_LENGTH] = 0;
-	else if (ts->data->gtp_cfg_group >= 0)
-		rd_cfg_buf[GTP_ADDR_LENGTH] = ts->data->gtp_cfg_group;
 	else {
 		rd_cfg_buf[0] = GTP_REG_SENSOR_ID >> 8;
 		rd_cfg_buf[1] = GTP_REG_SENSOR_ID & 0xff;
 		ret = gtp_i2c_read(ts->client, rd_cfg_buf, 3);
 		if (ret < 0) {
-			GTP_ERROR("Read SENSOR ID failed, default use group1 config!");
+			GTP_ERROR("Read SENSOR ID failed, " \
+				"default use group1 config!");
 			rd_cfg_buf[GTP_ADDR_LENGTH] = 0;
 		}
 		rd_cfg_buf[GTP_ADDR_LENGTH] &= 0x07;
@@ -438,10 +433,10 @@ static s32 gtp_init_panel(struct goodix_ts_data *ts)
 		send_cfg_buf[rd_cfg_buf[GTP_ADDR_LENGTH]], ts->gtp_cfg_len);
 
 #if GTP_CUSTOM_CFG
-	config[RESOLUTION_LOC] = (u8)ts->data->gtp_max_width;
-	config[RESOLUTION_LOC + 1] = (u8)(ts->data->gtp_max_width>>8);
-	config[RESOLUTION_LOC + 2] = (u8)ts->data->gtp_max_height;
-	config[RESOLUTION_LOC + 3] = (u8)(ts->data->gtp_max_height>>8);
+	config[RESOLUTION_LOC] = (u8)GTP_MAX_WIDTH;
+	config[RESOLUTION_LOC + 1] = (u8)(GTP_MAX_WIDTH>>8);
+	config[RESOLUTION_LOC + 2] = (u8)GTP_MAX_HEIGHT;
+	config[RESOLUTION_LOC + 3] = (u8)(GTP_MAX_HEIGHT>>8);
 
 	if (GTP_INT_TRIGGER == 0)
 		/* RISING */
@@ -461,9 +456,10 @@ static s32 gtp_init_panel(struct goodix_ts_data *ts)
 	ret = gtp_i2c_read(ts->client, config,
 			ts->gtp_cfg_len + GTP_ADDR_LENGTH);
 	if (ret < 0) {
-		GTP_ERROR("GTP read resolution & max_touch_num failed, use default value!");
-		ts->abs_x_max = ts->data->gtp_max_width;
-		ts->abs_y_max = ts->data->gtp_max_height;
+		GTP_ERROR("GTP read resolution & max_touch_num failed, " \
+				"use default value!");
+		ts->abs_x_max = GTP_MAX_WIDTH;
+		ts->abs_y_max = GTP_MAX_HEIGHT;
 		ts->int_trigger_type = GTP_INT_TRIGGER;
 		return ret;
 	}
@@ -476,9 +472,10 @@ static s32 gtp_init_panel(struct goodix_ts_data *ts)
 						+ config[RESOLUTION_LOC + 2];
 	ts->int_trigger_type = (config[TRIGGER_LOC]) & 0x03;
 	if ((!ts->abs_x_max) || (!ts->abs_y_max)) {
-		GTP_ERROR("GTP resolution & max_touch_num invalid, use default value!");
-		ts->abs_x_max = ts->data->gtp_max_width;
-		ts->abs_y_max = ts->data->gtp_max_height;
+		GTP_ERROR("GTP resolution & max_touch_num invalid, " \
+				"use default value!");
+		ts->abs_x_max = GTP_MAX_WIDTH;
+		ts->abs_y_max = GTP_MAX_HEIGHT;
 	}
 
 	/* MUST delay >20ms before send cfg */
@@ -490,7 +487,7 @@ static s32 gtp_init_panel(struct goodix_ts_data *ts)
 		return ret;
 	}
 
-	GTP_DEBUG("X_MAX = %d,Y_MAX = %d,TRIGGER = 0x%02x",
+	GTP_INFO("X_MAX = %d,Y_MAX = %d,TRIGGER = 0x%02x", \
 			ts->abs_x_max, ts->abs_y_max, ts->int_trigger_type);
 	GTP_MSLEEP(10);
 
@@ -520,8 +517,8 @@ static s32 gtp_read_version(struct i2c_client *client, u16 *version)
 		if (!buf[i])
 			buf[i] = 0x30;
 	}
-	GTP_DEBUG("IC VERSION:%c%c%c%c_%02x%02x",
-			buf[2], buf[3], buf[4], buf[5], buf[7], buf[6]);
+	GTP_INFO("IC VERSION:%c%c%c%c_%02x%02x", \
+			  buf[2], buf[3], buf[4], buf[5], buf[7], buf[6]);
 	return ret;
 }
 
@@ -536,10 +533,10 @@ static s8 gtp_i2c_test(struct i2c_client *client)
 
 	GTP_DEBUG_FUNC();
 
-	while (retry++ < 3) {
+	while (retry++ < 5) {
 		ret = gtp_i2c_read(client, test, 3);
 		if (ret > 0) {
-			GTP_DEBUG("GTP CONFIG VERSION: 0x%2x", test[2]);
+			GTP_INFO("GTP CONFIG VERSION: 0x%2x", test[2]);
 			return ret;
 		}
 
@@ -553,27 +550,27 @@ static s8 gtp_request_io_port(struct goodix_ts_data *ts)
 {
 	s32 ret;
 
-	ret = GTP_GPIO_REQUEST(ts->data->irq, "GTP_INT_IRQ");
+	ret = GTP_GPIO_REQUEST(GTP_INT_PORT(ts->data->irq), "GTP_INT_IRQ");
 	if (ret < 0) {
-		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d",
-				(s32)ts->data->irq, ret);
+		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d", \
+				(s32)GTP_INT_PORT(ts->data->irq), ret);
 		ret = -ENODEV;
 	} else
-		GTP_GPIO_AS_INT(ts->data->irq);
+		GTP_GPIO_AS_INT(GTP_INT_PORT(ts->data->irq));
 
-	ret = GTP_GPIO_REQUEST(ts->data->reset, "GTP_RST_PORT");
+	ret = GTP_GPIO_REQUEST(GTP_RST_PORT(ts->data->reset), "GTP_RST_PORT");
 	if (ret < 0) {
-		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d",
-				(s32)ts->data->reset, ret);
+		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d", \
+				(s32)GTP_RST_PORT(ts->data->reset), ret);
 		ret = -ENODEV;
 	}
 
-	GTP_GPIO_AS_INPUT(ts->data->reset);
+	GTP_GPIO_AS_INPUT(GTP_RST_PORT(ts->data->reset));
 	gtp_reset_guitar(ts->client, 20);
 
 	if (ret < 0) {
-		GTP_GPIO_FREE(ts->data->reset);
-		GTP_GPIO_FREE(ts->data->irq);
+		GTP_GPIO_FREE(GTP_RST_PORT(ts->data->reset));
+		GTP_GPIO_FREE(GTP_INT_PORT(ts->data->irq));
 	}
 
 	return ret;
@@ -590,8 +587,8 @@ static s8 gtp_request_irq(struct goodix_ts_data *ts)
 			irq_table[ts->int_trigger_type], ts->client->name, ts);
 	if (ret) {
 		GTP_ERROR("Request IRQ failed!ERRNO:%d.", ret);
-		GTP_GPIO_AS_INPUT(ts->data->irq);
-		GTP_GPIO_FREE(ts->data->irq);
+		GTP_GPIO_AS_INPUT(GTP_INT_PORT(ts->data->irq));
+		GTP_GPIO_FREE(GTP_INT_PORT(ts->data->irq));
 		hrtimer_init(&ts->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 		ts->timer.function = goodix_ts_timer_handler;
 		hrtimer_start(&ts->timer, ktime_set(1, 0), HRTIMER_MODE_REL);
@@ -624,7 +621,7 @@ static s8 gtp_request_input_dev(struct goodix_ts_data *ts)
 			BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
 #if GTP_ICS_SLOT_REPORT
 	__set_bit(INPUT_PROP_DIRECT, ts->input_dev->propbit);
-	input_mt_init_slots(ts->input_dev, 255, INPUT_MT_DIRECT);
+	input_mt_init_slots(ts->input_dev, 255);
 #else
 	ts->input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
 #endif
@@ -657,7 +654,7 @@ static s8 gtp_request_input_dev(struct goodix_ts_data *ts)
 
 	ret = input_register_device(ts->input_dev);
 	if (ret) {
-		GTP_ERROR("Register %s input device failed",
+		GTP_ERROR("Register %s input device failed", \
 					ts->input_dev->name);
 		return -ENODEV;
 	}
@@ -665,67 +662,18 @@ static s8 gtp_request_input_dev(struct goodix_ts_data *ts)
 	return 0;
 }
 
-#ifdef CONFIG_OF
-static int gtp_probe_dt(struct i2c_client *client)
-{
-	struct gtp_platform_data *gtp_data;
-	struct device_node *np = client->dev.of_node;
-
-	gtp_data = kzalloc(sizeof(*gtp_data), GFP_KERNEL);
-	if (gtp_data == NULL) {
-		GTP_ERROR("Alloc GFP_KERNEL memory failed.");
-		return -ENOMEM;
-	}
-
-	client->dev.platform_data = gtp_data;
-	gtp_data->irq = of_get_named_gpio(np, "irq-gpios", 0);
-	if (gtp_data->irq < 0) {
-		GTP_ERROR("of_get_named_gpio irq failed.");
-		return -EINVAL;
-	}
-	gtp_data->reset = of_get_named_gpio(np, "reset-gpios", 0);
-	if (gtp_data->reset < 0) {
-		GTP_ERROR("of_get_named_gpio reset failed.");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "goodix,cfg-group",
-			 &gtp_data->gtp_cfg_group))
-		GTP_INFO("cfg-group property not set, use default value 0\n");
-
-#if GTP_CUSTOM_CFG
-	if (of_property_read_u32(np, "goodix,max-height",
-			 &gtp_data->gtp_max_height)) {
-		GTP_ERROR("failed to get goodix,max-height property\n");
-		return -EINVAL;
-	}
-	if (of_property_read_u32(np, "goodix,max-width",
-			&gtp_data->gtp_max_width)) {
-		GTP_ERROR("failed to get goodix,max-width property\n");
-		return -EINVAL;
-	}
-#endif
-	return 0;
-}
-
-static struct of_device_id goodix_ts_dt_ids[] = {
-	{ .compatible = "goodix,gt913-touch", },
-	{}
-};
-#endif
-
-
 static int goodix_ts_probe(struct i2c_client *client,
 			const struct i2c_device_id *id)
 {
 	struct goodix_ts_data *ts;
 	u16 version_info;
-	s32 ret = 0;
+	s32 ret;
 
 	GTP_DEBUG_FUNC();
 
-	GTP_DEBUG("GTP Driver Version:%s", GTP_DRIVER_VERSION);
-	GTP_DEBUG("GTP Driver build@%s,%s", __TIME__, __DATE__);
-	GTP_DEBUG("GTP I2C Address:0x%02x", client->addr);
+	GTP_INFO("GTP Driver Version:%s", GTP_DRIVER_VERSION);
+	GTP_INFO("GTP Driver build@%s,%s", __TIME__, __DATE__);
+	GTP_INFO("GTP I2C Address:0x%02x", client->addr);
 
 	i2c_connect_client = client;
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
@@ -743,39 +691,9 @@ static int goodix_ts_probe(struct i2c_client *client,
 	INIT_WORK(&ts->work, goodix_ts_work_func);
 	ts->client = client;
 	i2c_set_clientdata(client, ts);
-#ifdef CONFIG_OF
-	ret = gtp_probe_dt(client);
-	if (ret == -ENOMEM) {
-		GTP_ERROR("Probe device tree data failed.");
-		kfree(ts);
-		return ret;
-	} else if (ret == -EINVAL) {
-		GTP_ERROR("Probe device tree data failed.");
-		kfree(client->dev.platform_data);
-		kfree(ts);
-		return ret;
-	}
-	ts->gtp_avdd = regulator_get(&client->dev, "avdd");
 	ts->data = client->dev.platform_data;
-#else
-	ts->data = client->dev.platform_data;
-	ts->gtp_avdd = regulator_get(NULL, ts->data->gtp_avdd_name);
-#endif
-
-	if (IS_ERR(ts->gtp_avdd)) {
-		GTP_ERROR("goodix touch avdd power supply get failed\n");
-		goto out;
-	}
-	regulator_set_voltage(ts->gtp_avdd, 2800000, 2800000);
-	if (!regulator_en) {
-		if (regulator_enable(ts->gtp_avdd)) {
-			GTP_ERROR("gtp_vadd regulator enable failed\n");
-			goto out_regulator;
-		}
-		regulator_en = true;
-	}
 	ts->gtp_rawdiff_mode = 0;
-	spin_lock_init(&ts->irq_lock);
+
 	ret = gtp_request_io_port(ts);
 	if (ret < 0) {
 		GTP_ERROR("GTP request IO port failed.");
@@ -794,6 +712,14 @@ static int goodix_ts_probe(struct i2c_client *client,
 		goto out_i2c;
 	}
 
+#if GTP_AUTO_UPDATE
+	ret = gup_init_update_proc(ts);
+	if (ret < 0) {
+		GTP_ERROR("Create update thread error.");
+		goto out_i2c;
+	}
+#endif
+
 	ret = gtp_init_panel(ts);
 	if (ret < 0) {
 		GTP_ERROR("GTP init panel failed.");
@@ -808,11 +734,20 @@ static int goodix_ts_probe(struct i2c_client *client,
 
 	ret = gtp_request_irq(ts);
 	if (ret < 0)
-		GTP_DEBUG("GTP works in polling mode.");
+		GTP_INFO("GTP works in polling mode.");
 	else
-		GTP_DEBUG("GTP works in interrupt mode.");
+		GTP_INFO("GTP works in interrupt mode.");
 
+	spin_lock_init(&ts->irq_lock);
 	gtp_irq_enable(ts);
+#if GTP_CREATE_WR_NODE
+	ret = init_wr_node(client);
+	if (ret == 0) {
+		GTP_ERROR("GTP create WR node failed");
+		ret = -ENODEV;
+		goto out_irq;
+	}
+#endif
 
 #if GTP_ESD_PROTECT
 	INIT_DELAYED_WORK(&gtp_esd_check_work, gtp_esd_check_func);
@@ -826,23 +761,21 @@ static int goodix_ts_probe(struct i2c_client *client,
 #endif
 	return 0;
 
+#if GTP_CREATE_WR_NODE
+out_irq:
+	if (ts && ts->use_irq) {
+		GTP_GPIO_AS_INPUT(GTP_INT_PORT(ts->data->irq));
+		GTP_GPIO_FREE(GTP_INT_PORT(ts->data->irq));
+		free_irq(client->irq, ts);
+	}
+	input_unregister_device(ts->input_dev);
+#endif
 out_i2c:
 	i2c_set_clientdata(client, NULL);
 out_io:
-	GTP_GPIO_FREE(ts->data->reset);
-	GTP_GPIO_FREE(ts->data->irq);
-	if (regulator_en) {
-		if (regulator_disable(ts->gtp_avdd))
-			GTP_ERROR("gtp_vadd regulator disable failed\n");
-		else
-			regulator_en = false;
-	}
-out_regulator:
-	regulator_put(ts->gtp_avdd);
+	GTP_GPIO_FREE(GTP_RST_PORT(ts->data->reset));
+	GTP_GPIO_FREE(GTP_INT_PORT(ts->data->irq));
 out:
-#ifdef CONFIG_OF
-	kfree(ts->data);
-#endif
 	kfree(ts);
 	return ret;
 }
@@ -857,35 +790,26 @@ static int goodix_ts_remove(struct i2c_client *client)
 	pm_runtime_disable(&client->dev);
 #endif
 
+#if GTP_CREATE_WR_NODE
+	uninit_wr_node();
+#endif
+
 #if GTP_ESD_PROTECT
 	destroy_workqueue(gtp_esd_check_workqueue);
 #endif
 
 	if (ts) {
 		if (ts->use_irq) {
-			GTP_GPIO_AS_INPUT(ts->data->irq);
-			GTP_GPIO_FREE(ts->data->irq);
+			GTP_GPIO_AS_INPUT(GTP_INT_PORT(ts->data->irq));
+			GTP_GPIO_FREE(GTP_INT_PORT(ts->data->irq));
 			free_irq(client->irq, ts);
 		} else
 			hrtimer_cancel(&ts->timer);
 	}
 
-	GTP_DEBUG("GTP driver is removing...");
-
-#ifdef CONFIG_OF
-	kfree(ts->data);
-#endif
+	GTP_INFO("GTP driver is removing...");
 	i2c_set_clientdata(client, NULL);
 	input_unregister_device(ts->input_dev);
-
-	if (regulator_en) {
-		if (regulator_disable(ts->gtp_avdd))
-			GTP_ERROR("gtp_vadd regulator disable failed\n");
-		else
-			regulator_en = false;
-	}
-	regulator_put(ts->gtp_avdd);
-
 	kfree(ts);
 
 	return 0;
@@ -904,7 +828,7 @@ static int gtp_enter_sleep(struct goodix_ts_data *ts)
 
 	GTP_DEBUG_FUNC();
 
-	GTP_GPIO_OUTPUT(ts->data->irq, 0);
+	GTP_GPIO_OUTPUT(GTP_INT_PORT(ts->data->irq), 0);
 	GTP_MSLEEP(5);
 	while (retry++ < 5) {
 		ret = gtp_i2c_write(ts->client, i2c_control_buf, 3);
@@ -925,9 +849,6 @@ static int gtp_wakeup_sleep(struct goodix_ts_data *ts)
 
 	GTP_DEBUG_FUNC();
 
-	/* MUST delay >20ms before send cfg */
-	GTP_MSLEEP(20);
-
 #if GTP_POWER_CTRL_SLEEP
 	while (retry++ < 5) {
 		gtp_reset_guitar(ts->client, 20);
@@ -939,7 +860,7 @@ static int gtp_wakeup_sleep(struct goodix_ts_data *ts)
 	}
 #else
 	while (retry++ < 10) {
-		GTP_GPIO_OUTPUT(ts->data->irq, 1);
+		GTP_GPIO_OUTPUT(GTP_INT_PORT(ts->data->irq), 1);
 		GTP_MSLEEP(5);
 		ret = gtp_i2c_test(ts->client);
 		if (ret > 0) {
@@ -978,13 +899,6 @@ static int goodix_runtime_suspend(struct device *dev)
 		return ret;
 	}
 
-	if (regulator_en) {
-		if (regulator_disable(ts->gtp_avdd))
-			GTP_ERROR("gtp_vadd regulator disable failed\n");
-		else
-			regulator_en = false;
-	}
-
 	return 0;
 }
 
@@ -996,13 +910,6 @@ static int goodix_runtime_resume(struct device *dev)
 	GTP_DEBUG_FUNC();
 
 	ts = i2c_get_clientdata(i2c_connect_client);
-
-	if (!regulator_en) {
-		if (regulator_enable(ts->gtp_avdd))
-			GTP_ERROR("gtp_vadd regulator enable failed\n");
-		else
-			regulator_en = true;
-	}
 
 	ret = gtp_wakeup_sleep(ts);
 	if (ret < 0) {
@@ -1077,16 +984,15 @@ static struct i2c_driver goodix_ts_driver = {
 #ifdef CONFIG_PM_RUNTIME
 		.pm	= &goodix_ts_pmops,
 #endif
-		.of_match_table = of_match_ptr(goodix_ts_dt_ids),
 	},
 };
 
-static int __init goodix_ts_init(void)
+static int __devinit goodix_ts_init(void)
 {
 	s32 ret;
 
 	GTP_DEBUG_FUNC();
-	GTP_DEBUG("GTP driver install.");
+	GTP_INFO("GTP driver install.");
 	goodix_wq = create_singlethread_workqueue("goodix_wq");
 	if (!goodix_wq) {
 		GTP_ERROR("Creat workqueue failed.");
@@ -1100,7 +1006,7 @@ static int __init goodix_ts_init(void)
 static void __exit goodix_ts_exit(void)
 {
 	GTP_DEBUG_FUNC();
-	GTP_DEBUG("GTP driver exited.");
+	GTP_INFO("GTP driver exited.");
 	i2c_del_driver(&goodix_ts_driver);
 	if (goodix_wq)
 		destroy_workqueue(goodix_wq);

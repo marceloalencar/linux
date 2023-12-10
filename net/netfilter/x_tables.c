@@ -833,10 +833,11 @@ xt_replace_table(struct xt_table *table,
 	}
 
 	newinfo->initial_entries = private->initial_entries;
+
 	/*
-	 * Ensure contents of newinfo are visible before assigning to
-	 * private.
-	 */
+	* Ensure contents of newinfo are visible before assigning to
+	* private.
+	*/
 	smp_wmb();
 	table->private = newinfo;
 

@@ -35,7 +35,11 @@
 #include <linux/idr.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
+#include <linux/interrupt.h>
 #include <asm/unaligned.h>
+
+#include <mach/irqs.h>
+#include <mach/gpio-edge.h>
 
 #include <linux/power/bq27x00_battery.h>
 
@@ -72,7 +76,12 @@
 
 /* bq27425 register addresses are same as bq27x00 addresses minus 4 */
 #define BQ27425_REG_OFFSET		0x04
-#define BQ27425_REG_SOC			0x18 /* Register address plus offset */
+#define BQ27425_REG_SOC			0x20 /* Register address plus offset */
+
+#define BQ27425_REG_CNTL		(0x0 + BQ27425_REG_OFFSET)
+#define BQ27425_REG_OPCFG		(0x3a + BQ27425_REG_OFFSET)
+#define BATLOWEN			(1 << 2)
+#define BIE				(1 << 5)
 
 #define BQ27000_RS			20 /* Resistor sense */
 #define BQ27x00_POWER_CONSTANT		(256 * 29200 / 1000)
@@ -80,6 +89,8 @@
 struct bq27x00_device_info;
 struct bq27x00_access_methods {
 	int (*read)(struct bq27x00_device_info *di, u8 reg, bool single);
+	int (*write)(struct bq27x00_device_info *di, u8 reg,
+		     void *value, bool single);
 };
 
 enum bq27x00_chip { BQ27000, BQ27500, BQ27425};
@@ -105,6 +116,8 @@ struct bq27x00_device_info {
 
 	struct bq27x00_reg_cache cache;
 	int charge_design_full;
+	int irq;
+	struct gpio_edge_desc *gpio_wakeup;
 
 	unsigned long last_update;
 	struct delayed_work work;
@@ -148,7 +161,6 @@ static enum power_supply_property bq27425_battery_props[] = {
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_NOW,
-	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 };
 
 static unsigned int poll_interval = 360;
@@ -166,6 +178,14 @@ static inline int bq27x00_read(struct bq27x00_device_info *di, u8 reg,
 	if (di->chip == BQ27425)
 		return di->bus.read(di, reg - BQ27425_REG_OFFSET, single);
 	return di->bus.read(di, reg, single);
+}
+
+static int bq27x00_write(struct bq27x00_device_info *di, u8 reg,
+			     void *val, bool single)
+{
+	if (di->chip == BQ27425)
+		return di->bus.write(di, reg - BQ27425_REG_OFFSET, val, single);
+	return di->bus.write(di, reg, val, single);
 }
 
 /*
@@ -776,13 +796,46 @@ static int bq27x00_read_i2c(struct bq27x00_device_info *di, u8 reg, bool single)
 	return ret;
 }
 
+static int bq27x00_write_i2c(struct bq27x00_device_info *di, u8 reg,
+			     void *val, bool single)
+{
+	struct i2c_client *client = to_i2c_client(di->dev);
+	unsigned char data[3];
+	int ret;
+
+	if (!client->adapter)
+		return -ENODEV;
+
+	data[0] = reg;
+	if (!single) {
+		memcpy(&data[1], (char *)val, 2);
+		ret = i2c_master_send(client, data, 3);
+	} else {
+		memcpy(&data[1], (char *)val, 1);
+		ret = i2c_master_send(client, data, 2);
+	}
+
+	return ret;
+}
+
+static irqreturn_t bq27425_irq_handler(int irq, void *data)
+{
+	struct bq27x00_device_info *di = data;
+
+	dev_dbg(di->dev, "battery ISR is touched...\n");
+	bq27x00_update(di);
+
+	return IRQ_HANDLED;
+}
+
 static int bq27x00_battery_probe(struct i2c_client *client,
 				 const struct i2c_device_id *id)
 {
 	char *name;
 	struct bq27x00_device_info *di;
-	int num;
+	int num, val;
 	int retval = 0;
+	struct gpio_edge_desc *c;
 
 	/* Get new ID for the new battery device */
 	retval = idr_pre_get(&battery_id, GFP_KERNEL);
@@ -813,12 +866,47 @@ static int bq27x00_battery_probe(struct i2c_client *client,
 	di->chip = id->driver_data;
 	di->bat.name = name;
 	di->bus.read = &bq27x00_read_i2c;
+	di->bus.write = &bq27x00_write_i2c;
+	di->irq = client->irq;
+
+	i2c_set_clientdata(client, di);
+
+	val = 0x2;
+	retval = bq27x00_write(di, BQ27425_REG_CNTL, &val, false);
+	if (retval < 0) {
+		dev_dbg(di->dev, "probe failed!\n");
+		goto batt_failed_3;
+	}
 
 	retval = bq27x00_powersupply_init(di);
 	if (retval)
 		goto batt_failed_3;
 
-	i2c_set_clientdata(client, di);
+	if (di->chip == BQ27425) {
+		val = 0xc;
+		bq27x00_write(di, BQ27425_REG_CNTL, &val, false);
+		dev_info(di->dev, "battery inserted!\n");
+
+		val = bq27x00_read(di, BQ27x00_REG_FLAGS, false);
+		dev_dbg(di->dev, "flags-0: 0x%x\n", val);
+	}
+
+	retval = request_threaded_irq(di->irq, NULL, bq27425_irq_handler,
+				      IRQF_ONESHOT | IRQF_TRIGGER_FALLING,
+				      "bq27425 battery", di);
+	if (retval < 0)
+		goto batt_failed_3;
+
+	/* initialize the gpio wakeup source */
+#ifdef CONFIG_CPU_PXA988
+	c = kmalloc(sizeof(struct gpio_edge_desc), GFP_KERNEL);
+	/* FIXME: hardcode here*/
+	c->mfp = di->irq - IRQ_GPIO_START;
+	c->handler = NULL;
+	di->gpio_wakeup = c;
+
+	device_init_wakeup(di->dev, 1);
+#endif
 
 	return 0;
 
@@ -859,9 +947,43 @@ static const struct i2c_device_id bq27x00_id[] = {
 };
 MODULE_DEVICE_TABLE(i2c, bq27x00_id);
 
+#ifdef CONFIG_PM
+static int bq27425_battery_suspend(struct device *dev)
+{
+	struct bq27x00_device_info *di = dev_get_drvdata(dev);
+	cancel_delayed_work_sync(&di->work);
+#ifdef CONFIG_CPU_PXA988
+	mmp_gpio_edge_add(di->gpio_wakeup);
+#endif
+	return 0;
+}
+
+static int bq27425_battery_resume(struct device *dev)
+{
+	struct bq27x00_device_info *di = dev_get_drvdata(dev);
+	if (poll_interval > 0) {
+		/* The timer does not have to be accurate. */
+		set_timer_slack(&di->work.timer, poll_interval * HZ / 4);
+		schedule_delayed_work(&di->work, poll_interval * HZ);
+	}
+#ifdef CONFIG_CPU_PXA988
+	mmp_gpio_edge_del(di->gpio_wakeup);
+#endif
+	return 0;
+}
+
+static const struct dev_pm_ops bq27425_pm_ops = {
+	.suspend = bq27425_battery_suspend,
+	.resume = bq27425_battery_resume,
+};
+#endif
+
 static struct i2c_driver bq27x00_battery_driver = {
 	.driver = {
 		.name = "bq27x00-battery",
+#ifdef CONFIG_PM
+		.pm = &bq27425_pm_ops,
+#endif
 	},
 	.probe = bq27x00_battery_probe,
 	.remove = bq27x00_battery_remove,
@@ -955,6 +1077,7 @@ static int __devinit bq27000_battery_probe(struct platform_device *pdev)
 
 	di->bat.name = pdata->name ?: dev_name(&pdev->dev);
 	di->bus.read = &bq27000_read_platform;
+
 
 	ret = bq27x00_powersupply_init(di);
 	if (ret)

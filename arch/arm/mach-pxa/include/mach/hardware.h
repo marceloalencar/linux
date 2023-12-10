@@ -196,12 +196,12 @@ extern unsigned int pxa_chip_id;
 #endif
 
 #ifdef CONFIG_CPU_PXA955
-#define __cpu_is_pxa955(id)                             	\
-	({                                              	\
-		unsigned int _id = (id) >> 4 & 0xfff;		\
-		(_id == 0x581 || _id == 0xc08 || _id == 0xb76)	\
-		&& (((pxa_chip_id >> 8) & 0xff) == 0x26);	\
-	 })
+#define __cpu_is_pxa955(id)				\
+	({						\
+		unsigned int _id = (id) >> 4 & 0xfff;	\
+		_id == 0x581 || _id == 0xc08		\
+			|| _id == 0xb76;		\
+	})
 #else
 #define __cpu_is_pxa955(id)	(0)
 #endif
@@ -298,10 +298,28 @@ extern unsigned int pxa_chip_id;
 #define __cpu_is_pxa93x(id)	(0)
 #endif
 
+#ifdef CONFIG_CPU_PXA978
+#define __cpu_is_pxa978(id)					\
+	({							\
+		unsigned int _id = (id) >> 4 & 0xfff;		\
+		((_id == 0x581) || (_id == 0xc09))		\
+		&& (((pxa_chip_id >> 8) & 0xff) == 0x2a);	\
+	})
+#define __cpu_is_pxa978_Dx(id)						\
+	({								\
+		__cpu_is_pxa978(id) &&				\
+			(((pxa_chip_id >> 4) & 0xf) == 0x8);	\
+	})
+#else
+#define __cpu_is_pxa978(id)	(0)
+#define __cpu_is_pxa978_Dx(id)	(0)
+#endif
+
 #ifdef CONFIG_PXA95x
 #define __cpu_is_pxa95x(id)				\
 	({						\
-		__cpu_is_pxa955(id);			\
+		__cpu_is_pxa955(id)			\
+			|| __cpu_is_pxa978(id);		\
 	})
 #else
 #define __cpu_is_pxa95x(id)	(0)
@@ -325,6 +343,14 @@ extern unsigned int pxa_chip_id;
 #define cpu_is_pxa95x()					\
 	({						\
 		__cpu_is_pxa95x(read_cpuid_id());	\
+	})
+#define cpu_is_pxa978()					\
+	({						\
+		__cpu_is_pxa978(read_cpuid_id());	\
+	})
+#define cpu_is_pxa978_Dx() /* Cortex A9 */		\
+	({						\
+		__cpu_is_pxa978_Dx(read_cpuid_id());	\
 	})
 
 /*

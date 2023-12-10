@@ -16,18 +16,27 @@
  * struct gpio_edge_desc - gpio edge wakeup source descriptor
  * @list:	list control of the descriptors
  * @gpio:	the gpio number of the wakeup source
+ * @mfp:	the mfp pin index of the wakeup source
+ * @type:      the type of edge detect for the pin, rising/falling/both
+ * @data:	any kind private data passed to the handler
  * @handler:	optional, the handler for the certain wakeup source detected
  */
 struct gpio_edge_desc {
 	struct list_head list;
 	int gpio;
-	void (*handler)(int);
+	int mfp;
+	unsigned int type;
+	void *data;
+	void (*handler)(int, void *);
 };
+
+extern unsigned long gpio_wp_stat[];
+extern int gpio_edge_gpio_num;
 
 extern int mmp_gpio_edge_add(struct gpio_edge_desc *edge);
 extern int mmp_gpio_edge_del(struct gpio_edge_desc *edge);
 extern void mmp_gpio_edge_enable(void);
 extern void mmp_gpio_edge_disable(void);
-extern void mmp_gpio_edge_init(unsigned long base, int num);
+extern void mmp_gpio_edge_init(void __iomem *base, int mfp_num, int gpio_num);
 
 #endif /* MMP_ARCH_GPIO_EDGE_H */

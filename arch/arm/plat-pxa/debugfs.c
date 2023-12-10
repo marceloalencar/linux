@@ -14,14 +14,17 @@
 #include <linux/uaccess.h>
 #include <linux/module.h>
 #include <linux/io.h>
-#include <linux/cpufreq.h>
-#include <linux/debugfs-pxa.h>
 
 #include <mach/addr-map.h>
+#include <plat/debugfs.h>
 #include <mach/cputype.h>
 
+#ifdef CONFIG_CACHE_L2X0
+#include <asm/hardware/cache-l2x0.h>
+#endif
+
 #ifdef CONFIG_ARM_GIC
-#include <linux/irqchip/arm-gic.h>
+#include <asm/hardware/gic.h>
 #endif
 
 static ssize_t cp15_write(struct file *filp, const char __user *buffer,
@@ -140,7 +143,6 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	len += snprintf(p + len, buf_len - len,
 			"Coprocessor Access Control: 0x%08x\n", value);
 
-#ifndef CONFIG_TZ_HYPERVISOR
 	asm volatile("mrc p15, 0, %0, c1, c1, 0" : "=r"(value));
 	len += snprintf(p + len, buf_len - len,
 			"Secure Configuration: 0x%08x\n", value);
@@ -152,9 +154,8 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	asm volatile("mrc p15, 0, %0, c1, c1, 2" : "=r"(value));
 	len += snprintf(p + len, buf_len - len,
 			"Non-Secure Access Control: 0x%08x\n", value);
-#endif
 
-	if (cpu_is_ca9()) {
+	if (cpu_is_armv7_a9()) {
 		asm volatile("mrc p15, 0, %0, c1, c1, 3" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"Virtualization Control: 0x%08x\n", value);
@@ -246,7 +247,7 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	len += snprintf(p + len, buf_len - len,
 			"Interrupt Enable Clear(PMINTENCLR): 0x%08x\n", value);
 
-	if (cpu_is_ca7()) {
+	if (cpu_is_armv7_a7()) {
 		asm volatile("mrc p15, 1, %0, c9, c0, 2" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"L2 Control: 0x%08x\n", value);
@@ -257,7 +258,7 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	}
 
 	/* c10 registers */
-	if (cpu_is_ca9()) {
+	if (cpu_is_armv7_a9()) {
 		asm volatile("mrc p15, 0, %0, c10, c0, 0" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"TLB Lockdown: 0x%08x\n", value);
@@ -270,7 +271,7 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	len += snprintf(p + len, buf_len - len,
 			"Memory Attribute NMRR: 0x%08x\n", value);
 
-	if (cpu_is_ca7()) {
+	if (cpu_is_armv7_a7()) {
 		asm volatile("mrc p15, 0, %0, c10, c2, 0" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"Memory Attribute Indirection 0: 0x%08x\n",
@@ -283,7 +284,7 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	}
 
 	/* c11 register */
-	if (cpu_is_ca9()) {
+	if (cpu_is_armv7_a9()) {
 		asm volatile("mrc p15, 0, %0, c11, c1, 0" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"Preload Engine User Accessibility: 0x%08x\n",
@@ -300,11 +301,9 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 	len += snprintf(p + len, buf_len - len,
 			"Vector Base Address: 0x%08x\n", value);
 
-#ifndef CONFIG_TZ_HYPERVISOR
 	asm volatile("mrc p15, 0, %0, c12, c0, 1" : "=r"(value));
 	len += snprintf(p + len, buf_len - len,
 			"Monitor Vector Base Address: 0x%08x\n", value);
-#endif
 
 	asm volatile("mrc p15, 0, %0, c12, c1, 0" : "=r"(value));
 	len += snprintf(p + len, buf_len - len,
@@ -328,28 +327,28 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 			"Privileged Only Thread ID: 0x%08x\n", value);
 
 	/* c15 registers */
-	if (cpu_is_ca9()) {
+	if (cpu_is_armv7_a9()) {
 		asm volatile("mrc p15, 0, %0, c15, c0, 0" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"Power Control: 0x%08x\n", value);
 
-		asm volatile("mrc p15, 0, %0, c15, c1, 0" : "=r"(value));
-		len += snprintf(p + len, buf_len - len, "NEON is: %s\n",
-				(value & (1 << 0)) ?  "Busy" : "Idle");
+	asm volatile("mrc p15, 0, %0, c15, c1, 0" : "=r"(value));
+	len += snprintf(p + len, buf_len - len, "NEON is: %s\n",
+			(value & (1 << 0)) ?  "Busy" : "Idle");
 
-		asm volatile("mrc p15, 0, %0, c15, c5, 2" : "=r"(value));
-		len += snprintf(p + len, buf_len - len,
-				"Main TLB VA: 0x%08x\n", value);
+	asm volatile("mrc p15, 0, %0, c15, c5, 2" : "=r"(value));
+	len += snprintf(p + len, buf_len - len,
+			"Main TLB VA: 0x%08x\n", value);
 
-		asm volatile("mrc p15, 0, %0, c15, c6, 2" : "=r"(value));
-		len += snprintf(p + len, buf_len - len,
-				"Main TLB PA: 0x%08x\n", value);
+	asm volatile("mrc p15, 0, %0, c15, c6, 2" : "=r"(value));
+	len += snprintf(p + len, buf_len - len,
+			"Main TLB PA: 0x%08x\n", value);
 
-		asm volatile("mrc p15, 0, %0, c15, c7, 2" : "=r"(value));
-		len += snprintf(p + len, buf_len - len,
-				"Main TLB Attribute: 0x%08x\n", value);
-	} else if (cpu_is_ca7()) {
-#ifndef CONFIG_TZ_HYPERVISOR
+	asm volatile("mrc p15, 0, %0, c15, c7, 2" : "=r"(value));
+	len += snprintf(p + len, buf_len - len,
+			"Main TLB Attribute: 0x%08x\n", value);
+	} else if (cpu_is_armv7_a7()) {
+
 		asm volatile("mrc p15, 3, %0, c15, c0, 0" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"Direct Access To Interal Memory Data 0: 0x%08x\n",
@@ -368,7 +367,6 @@ static ssize_t cp15_read(struct file *filp, char __user *buffer,
 		asm volatile("mrc p15, 4, %0, c15, c0, 0" : "=r"(value));
 		len += snprintf(p + len, buf_len - len,
 				"Configuration Base Address: 0x%08x\n", value);
-#endif
 	}
 	if (len == buf_len)
 		pr_warn("The buffer for dumpping cp15 is full now!\n");
@@ -400,9 +398,7 @@ static ssize_t gic_write(struct file *filp, const char __user *buffer,
 	if (copy_from_user(buf, buffer, count))
 		return -EFAULT;
 
-	if (sscanf(buf, "%x", &offset) != 1)
-		return -EINVAL;
-
+	sscanf(buf, "%x", &offset);
 	pr_info("Check gic offset: 0x%x\n", offset);
 
 	if (offset < 0 || offset > 0xffc)
@@ -419,7 +415,7 @@ static ssize_t gic_write(struct file *filp, const char __user *buffer,
 static ssize_t gic_read(struct file *filp, char __user *buffer,
 		size_t count, loff_t *ppos)
 {
-	void __iomem *dist_base = gic_get_dist_base();
+	void __iomem *dist_base = (void __iomem *)GIC_DIST_VIRT_BASE;
 	char *p;
 	size_t ret, buf_len;
 	u32 gic_irqs;
@@ -494,44 +490,174 @@ const struct file_operations dumpregs_gic_fops = {
 };
 #endif
 
-#define CPU_MIPS_LOOP   250000000
-static unsigned int get_cpu_mips(void)
-{
-	struct timeval v1, v2;
-	unsigned long i, cnt, total;
+#ifdef CONFIG_CACHE_L2X0
 
-	cnt = CPU_MIPS_LOOP;
-	raw_local_irq_disable();
-	do_gettimeofday(&v1);
-	__asm__ __volatile__(
-			"mov %0, %1\n"
-			"timer_loop:    subs    %0, %0, #1\n"
-			"bhi     timer_loop"
-			: "=&r" (i)
-			: "r" (cnt)
-			: "cc");
-	do_gettimeofday(&v2);
-	raw_local_irq_enable();
-	total = (v2.tv_sec - v1.tv_sec) * 1000000 + v2.tv_usec - v1.tv_usec;
+static int l2_offset = -1;
 
-	return CPU_MIPS_LOOP / total;
-}
-static ssize_t mips_read(struct file *filp, char __user *buffer,
+static ssize_t l2_write(struct file *filp, const char __user *buffer,
 		size_t count, loff_t *ppos)
 {
-	unsigned int mips, cpu;
+	char buf[32] = {0};
+	int offset;
 
-	mips = get_cpu_mips();
-	cpu = raw_smp_processor_id();
-	pr_info("Attention! You need to keep cpufreq don't change!\n");
-	pr_info("Calculated out MIPS is %dMhz, while setting is %dkhz\n",
-			mips, cpufreq_get(cpu));
-	return 0;
+	/* copy user's input to kernel space */
+	if (copy_from_user(buf, buffer, count))
+		return -EFAULT;
+
+	sscanf(buf, "%x", &offset);
+	pr_info("Check L2 offset: 0x%x\n", offset);
+
+	if (offset < 0 || offset > 0xffc)
+		pr_err("The offset is out of L2 register range.\n");
+	else if (offset % 4)
+		pr_err("offset should be aligned to 4 bytes.\n");
+	else
+		l2_offset = offset;
+
+	return count;
+
 }
 
-const struct file_operations show_mips_fops = {
-	.read = mips_read,
+static ssize_t l2_read(struct file *filp, char __user *buffer,
+		size_t count, loff_t *ppos)
+{
+	char buf[256];
+	char *p = buf;
+	size_t ret, buf_len;
+	u32 value;
+	int len = 0;
+
+	buf_len = sizeof(buf) - 1;
+
+	if (l2_offset != -1) {
+		value = readl_relaxed(l2x0_base + l2_offset);
+		len += snprintf(p + len, buf_len - len,
+				"offset[0x%x]: 0x%08x\n", l2_offset, value);
+	} else {
+		value = readl_relaxed(l2x0_base + L2X0_AUX_CTRL);
+		len += snprintf(p + len, buf_len - len,
+				"Auxiliary Control: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_TAG_LATENCY_CTRL);
+		len += snprintf(p + len, buf_len - len,
+				"Tag RAM Latency: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_DATA_LATENCY_CTRL);
+		len += snprintf(p + len, buf_len - len,
+				"Data RAM Latency: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_ADDR_FILTER_START);
+		len += snprintf(p + len, buf_len - len,
+				"Address filtering Start: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_ADDR_FILTER_END);
+		len += snprintf(p + len, buf_len - len,
+				"Address filtering End: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_PREFETCH_CTRL);
+		len += snprintf(p + len, buf_len - len,
+				"Prefetch Control: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_POWER_CTRL);
+		len += snprintf(p + len, buf_len - len,
+				"Power Control: 0x%08x\n", value);
+
+		value = readl_relaxed(l2x0_base + L2X0_CTRL);
+		len += snprintf(p + len, buf_len - len, "L2 Cache: %s\n",
+			(value & (1 << 0)) ? "Enabled" : "Disabled");
+	}
+
+	if (len == buf_len)
+		pr_warn("The buffer for dumpping L2 is full now!\n");
+
+	ret = simple_read_from_buffer(buffer, count, ppos, buf, len);
+	if (l2_offset != -1 && !ret)
+		l2_offset = -1;
+	return ret;
+}
+
+const struct file_operations dumpregs_l2_fops = {
+	.read = l2_read,
+	.write = l2_write,
 };
+#endif
+
+#ifdef CONFIG_HAVE_ARM_SCU
+
+#define SCU_CTRL		0x00
+#define SCU_CONFIG		0x04
+#define SCU_CPU_STATUS		0x08
+
+static int scu_offset = -1;
+
+static ssize_t scu_write(struct file *filp, const char __user *buffer,
+		size_t count, loff_t *ppos)
+{
+	char buf[32] = {0};
+	int offset;
+
+	/* copy user's input to kernel space */
+	if (copy_from_user(buf, buffer, count))
+		return -EFAULT;
+
+	sscanf(buf, "%x", &offset);
+	pr_info("Check SCU offset: 0x%x\n", offset);
+
+	if (offset < 0 || offset > 0x54)
+		pr_err("The offset is out of SCU register range.\n");
+	else if (offset % 4)
+		pr_err("offset should be aligned to 4 bytes.\n");
+	else
+		scu_offset = offset;
+
+	return count;
+}
+
+static ssize_t scu_read(struct file *filp, char __user *buffer,
+		size_t count, loff_t *ppos)
+{
+	char buf[256];
+	char *p = buf;
+	size_t ret, buf_len;
+	u32 value;
+	int len = 0;
+
+	buf_len = sizeof(buf) - 1;
+
+	if (scu_offset != -1) {
+		value = readl_relaxed(SCU_VIRT_BASE + scu_offset);
+		len += snprintf(p + len, buf_len - len,
+				"offset[0x%x]: 0x%08x\n", scu_offset, value);
+	} else {
+		value = readl_relaxed(SCU_VIRT_BASE + SCU_CTRL);
+		len += snprintf(p + len, buf_len - len,
+				"SCU Control: 0x%08x\n", value);
+
+		value = readl_relaxed(SCU_VIRT_BASE + SCU_CONFIG);
+		len += snprintf(p + len, buf_len - len,
+				"SCU Configuration: 0x%08x\n", value);
+
+		value = readl_relaxed(SCU_VIRT_BASE + SCU_CPU_STATUS);
+		len += snprintf(p + len, buf_len - len,
+				"SCU CPU Power Status: 0x%08x\n", value);
+	}
+
+	if (len == buf_len)
+		pr_warn("The buffer for dumpping SCU is full now!\n");
+
+	ret = simple_read_from_buffer(buffer, count, ppos, buf, len);
+	if (scu_offset != -1 && !ret)
+		scu_offset = -1;
+	return ret;
+}
+
+const struct file_operations dumpregs_scu_fops = {
+	.read = scu_read,
+	.write = scu_write,
+};
+#endif
+
+struct dentry *pxa;
 
 static int __init pxa_debugfs_init(void)
 {
@@ -539,12 +665,21 @@ static int __init pxa_debugfs_init(void)
 #ifdef CONFIG_ARM_GIC
 	struct dentry *dumpregs_gic;
 #endif
-	struct dentry *showmips;
+#ifdef CONFIG_CACHE_L2X0
+	struct dentry *dumpregs_l2;
+#endif
+#ifdef CONFIG_HAVE_ARM_SCU
+	struct dentry *dumpregs_scu;
+#endif
+
+	pxa = debugfs_create_dir("pxa", NULL);
+	if (!pxa)
+		return -ENOENT;
 
 	dumpregs_cp15 = debugfs_create_file("cp15", 0664,
 					pxa, NULL, &dumpregs_cp15_fops);
 	if (!dumpregs_cp15)
-		return -ENOENT;
+		goto err_cp15;
 
 #ifdef CONFIG_ARM_GIC
 	dumpregs_gic = debugfs_create_file("gic_dist", 0664,
@@ -553,14 +688,32 @@ static int __init pxa_debugfs_init(void)
 		goto err_gic;
 #endif
 
-	showmips = debugfs_create_file("showmips", 0664,
-					pxa, NULL, &show_mips_fops);
-	if (!showmips)
-		goto err_mips;
+#ifdef CONFIG_CACHE_L2X0
+	dumpregs_l2 = debugfs_create_file("l2", 0664,
+					pxa, NULL, &dumpregs_l2_fops);
+	if (!dumpregs_l2)
+		goto err_l2;
+#endif
+
+#ifdef CONFIG_HAVE_ARM_SCU
+	dumpregs_scu = debugfs_create_file("scu", 0664,
+				pxa, NULL, &dumpregs_scu_fops);
+	if (!dumpregs_scu)
+		goto err_scu;
+#endif
 
 	return 0;
 
-err_mips:
+#ifdef CONFIG_HAVE_ARM_SCU
+err_scu:
+#endif
+
+#ifdef CONFIG_CACHE_L2X0
+	debugfs_remove(dumpregs_l2);
+	dumpregs_l2 = NULL;
+err_l2:
+#endif
+
 #ifdef CONFIG_ARM_GIC
 	debugfs_remove(dumpregs_gic);
 	dumpregs_gic = NULL;
@@ -568,6 +721,10 @@ err_gic:
 #endif
 	debugfs_remove(dumpregs_cp15);
 	dumpregs_cp15 = NULL;
+
+err_cp15:
+	debugfs_remove(pxa);
+	pxa = NULL;
 
 	return -ENOENT;
 }

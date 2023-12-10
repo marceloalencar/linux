@@ -46,6 +46,15 @@ static struct workqueue_struct *workqueue;
 static const unsigned freqs[] = { 400000, 300000, 200000, 100000 };
 
 /*
+* Samsung DFMS class for sd insert detect
+*/
+extern struct class *sec_class;
+int is_sdcard_status = false;
+int sec_sdcard_dev_t_check=false;
+#define SEC_SDCARD_INDEX	1
+struct device *sec_sdcard_dev_t;
+
+/*
  * Enabling software CRCs on the data blocks can be a significant (30%)
  * performance cost, and for other reasons may not always be desired.
  * So we allow it it to be disabled.
@@ -522,7 +531,12 @@ void mmc_set_data_timeout(struct mmc_data *data, const struct mmc_card *card)
 	if (data->flags & MMC_DATA_WRITE)
 		mult <<= card->csd.r2w_factor;
 
-	data->timeout_ns = card->csd.tacc_ns * mult;
+	/* max time value is 4.2s */
+	if ((card->csd.tacc_ns/1000 * mult) > 4294967)
+		data->timeout_ns = 0xffffffff;
+	else
+		data->timeout_ns = card->csd.tacc_ns * mult;
+
 	data->timeout_clks = card->csd.tacc_clks * mult;
 
 	/*
@@ -1134,48 +1148,6 @@ void mmc_set_driver_type(struct mmc_host *host, unsigned int drv_type)
 	mmc_host_clk_release(host);
 }
 
-static void mmc_poweroff_notify(struct mmc_host *host)
-{
-	struct mmc_card *card;
-	unsigned int timeout;
-	unsigned int notify_type = EXT_CSD_NO_POWER_NOTIFICATION;
-	int err = 0;
-
-	card = host->card;
-	mmc_claim_host(host);
-
-	/*
-	 * Send power notify command only if card
-	 * is mmc and notify state is powered ON
-	 */
-	if (card && mmc_card_mmc(card) &&
-	    (card->poweroff_notify_state == MMC_POWERED_ON)) {
-
-		if (host->power_notify_type == MMC_HOST_PW_NOTIFY_SHORT) {
-			notify_type = EXT_CSD_POWER_OFF_SHORT;
-			timeout = card->ext_csd.generic_cmd6_time;
-			card->poweroff_notify_state = MMC_POWEROFF_SHORT;
-		} else {
-			notify_type = EXT_CSD_POWER_OFF_LONG;
-			timeout = card->ext_csd.power_off_longtime;
-			card->poweroff_notify_state = MMC_POWEROFF_LONG;
-		}
-
-		err = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL,
-				 EXT_CSD_POWER_OFF_NOTIFICATION,
-				 notify_type, timeout);
-
-		if (err && err != -EBADMSG)
-			pr_err("Device failed to respond within %d poweroff "
-			       "time. Forcefully powering down the device\n",
-			       timeout);
-
-		/* Set the card state to no notification after the poweroff */
-		card->poweroff_notify_state = MMC_NO_POWER_NOTIFICATION;
-	}
-	mmc_release_host(host);
-}
-
 /*
  * Apply power to the MMC stack.  This is a two-stage process.
  * First, we enable power to the card without the clock running.
@@ -1238,8 +1210,6 @@ static void mmc_power_up(struct mmc_host *host)
 
 void mmc_power_off(struct mmc_host *host)
 {
-	int err = 0;
-
 	if (host->ios.power_mode == MMC_POWER_OFF)
 		return;
 
@@ -1248,27 +1218,12 @@ void mmc_power_off(struct mmc_host *host)
 	host->ios.clock = 0;
 	host->ios.vdd = 0;
 
-	/*
-	 * For eMMC 4.5 device send AWAKE command before
-	 * POWER_OFF_NOTIFY command, because in sleep state
-	 * eMMC 4.5 devices respond to only RESET and AWAKE cmd
-	 */
-	if (host->card && mmc_card_is_sleep(host->card) &&
-	    host->bus_ops->resume) {
-		err = host->bus_ops->resume(host);
-
-		if (!err)
-			mmc_poweroff_notify(host);
-		else
-			pr_warning("%s: error %d during resume "
-				   "(continue with poweroff sequence)\n",
-				   mmc_hostname(host), err);
-	}
 
 	/*
 	 * Reset ocr mask to be the highest possible voltage supported for
 	 * this mmc host. This value will be used at next power up.
 	 */
+	host->ocr_bak = host->ocr;
 	host->ocr = 1 << (fls(host->ocr_avail) - 1);
 
 	if (!mmc_host_is_spi(host)) {
@@ -1279,6 +1234,9 @@ void mmc_power_off(struct mmc_host *host)
 	host->ios.bus_width = MMC_BUS_WIDTH_1;
 	host->ios.timing = MMC_TIMING_LEGACY;
 	mmc_set_ios(host);
+
+	/* Power off signal voltage */
+	mmc_set_signal_voltage(host, MMC_SIGNAL_VOLTAGE_OFF, false);
 
 	/*
 	 * Some configurations, such as the 802.11 SDIO card in the OLPC
@@ -1434,15 +1392,15 @@ void mmc_detect_change(struct mmc_host *host, unsigned long delay)
 EXPORT_SYMBOL(mmc_detect_change);
 
 /*
- * mmc_detect_change_sync - sync process change of state on a MMC socket
- * @host: host which changed state.
- * @delay: optional delay to wait before detection (jiffies)
- * @timeout: wait timeout value in jiffies
+ *      mmc_detect_change_sync - sync process change of state on a MMC socket
+ *      @host: host which changed state.
+ *      @delay: optional delay to wait before detection (jiffies)
+ *      @timeout: wait timeout value in jiffies
  *
- * MMC drivers should call this when they detect a card has been
- * inserted or removed. The MMC layer will confirm that any
- * present card is still functional, and initialize any newly
- * inserted before return.
+ *      MMC drivers should call this when they detect a card has been
+ *      inserted or removed. The MMC layer will confirm that any
+ *      present card is still functional, and initialize any newly
+ *      inserted before return.
  */
 unsigned long mmc_detect_change_sync(struct mmc_host *host,
 		unsigned long delay, unsigned long timeout)
@@ -1779,6 +1737,16 @@ int mmc_erase(struct mmc_card *card, unsigned int from, unsigned int nr,
 	if (to <= from)
 		return -EINVAL;
 
+	/* to set the address in 16k (32sectors) */
+	if(arg == MMC_TRIM_ARG) {
+		if ((from % 32) != 0)
+			from = ((from >> 5) + 1) << 5;
+
+		to = (to >> 5) << 5;
+		if (from >= to)
+			return 0;
+	}
+
 	/* 'from' and 'to' are inclusive */
 	to -= 1;
 
@@ -2064,7 +2032,7 @@ int _mmc_detect_card_removed(struct mmc_host *host)
 {
 	int ret;
 
-	if ((host->caps & MMC_CAP_NONREMOVABLE) || !host->bus_ops->alive)
+	if (!host->bus_ops->alive)
 		return 0;
 
 	if (!host->card || mmc_card_removed(host->card))
@@ -2115,6 +2083,24 @@ int mmc_detect_card_removed(struct mmc_host *host)
 }
 EXPORT_SYMBOL(mmc_detect_card_removed);
 
+/*
+*Samsung DFMS class for sd insert detect
+*/
+
+static ssize_t sdcatd_status_read(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	int count;
+
+	if(is_sdcard_status)
+		count = sprintf(buf,"%s\n","Insert");
+	else
+		count = sprintf(buf,"%s\n","Remove");
+
+	return count;
+}
+
+static DEVICE_ATTR(status, S_IRUGO | S_IWUSR | S_IWGRP | S_IXOTH, sdcatd_status_read, NULL);
+
 void mmc_rescan(struct work_struct *work)
 {
 	struct mmc_host *host =
@@ -2161,6 +2147,29 @@ void mmc_rescan(struct work_struct *work)
 	 */
 	mmc_bus_put(host);
 
+	/*
+	*Samsung DFMS class for sd insert detect
+	*/
+	if (host->index == SEC_SDCARD_INDEX) {
+		if (host->ops->get_cd && host->ops->get_cd(host) == 0)
+			is_sdcard_status = 0;
+		else
+			is_sdcard_status = 1;
+
+		if (sec_sdcard_dev_t == NULL) {
+			printk("%s :  device_create sdcard \n", mmc_hostname(host));
+			sec_sdcard_dev_t = device_create(sec_class, NULL, 0, "%s", "sdcard");
+
+			if (IS_ERR(sec_sdcard_dev_t))
+				pr_err("Failed to create sdcard sysfs dev\n");
+
+			if(device_create_file(sec_sdcard_dev_t,&dev_attr_status) < 0)
+				printk("Failed to create device file (%s)!\n",dev_attr_status.attr.name);
+
+			dev_set_drvdata(sec_sdcard_dev_t, host);
+		}
+	}
+
 	if (host->ops->get_cd && host->ops->get_cd(host) == 0) {
 		mmc_claim_host(host);
 		mmc_power_off(host);
@@ -2171,12 +2180,20 @@ void mmc_rescan(struct work_struct *work)
 	mmc_claim_host(host);
 	for (i = 0; i < ARRAY_SIZE(freqs); i++) {
 		if (!mmc_rescan_try_freq(host, max(freqs[i], host->f_min))) {
+			if(host->index==SEC_SDCARD_INDEX)
+				is_sdcard_status=1;
+
 			extend_wakelock = true;
 			break;
 		}
+
+		if(host->index==SEC_SDCARD_INDEX)
+			is_sdcard_status=0;
+
 		if (freqs[i] <= host->f_min)
 			break;
 	}
+
 	mmc_release_host(host);
 
  out:
@@ -2195,8 +2212,12 @@ void mmc_rescan(struct work_struct *work)
 void mmc_start_host(struct mmc_host *host)
 {
 	host->f_init = max(freqs[0], host->f_min);
-	mmc_power_up(host);
-	mmc_detect_change(host, 0);
+	host->rescan_disable = 0;
+
+	if (!(host->caps2 & MMC_CAP2_DISABLE_PROBE_CDSCAN)) {
+		mmc_power_up(host);
+		mmc_detect_change(host, 0);
+	}
 }
 
 void mmc_stop_host(struct mmc_host *host)
@@ -2208,6 +2229,7 @@ void mmc_stop_host(struct mmc_host *host)
 	spin_unlock_irqrestore(&host->lock, flags);
 #endif
 
+	host->rescan_disable = 1;
 	if (cancel_delayed_work_sync(&host->detect))
 		wake_unlock(&host->detect_wake_lock);
 	mmc_flush_scheduled_work();
@@ -2468,7 +2490,6 @@ int mmc_resume_host(struct mmc_host *host)
 	if (host->bus_ops && !host->bus_dead) {
 		if (!mmc_card_keep_power(host)) {
 			mmc_power_up(host);
-			mmc_select_voltage(host, host->ocr);
 			/*
 			 * Tell runtime PM core we just powered up the card,
 			 * since it still believes the card is powered off.
@@ -2520,7 +2541,6 @@ int mmc_pm_notify(struct notifier_block *notify_block,
 			break;
 		}
 		host->rescan_disable = 1;
-		host->power_notify_type = MMC_HOST_PW_NOTIFY_SHORT;
 		spin_unlock_irqrestore(&host->lock, flags);
 		if (cancel_delayed_work_sync(&host->detect))
 			wake_unlock(&host->detect_wake_lock);
@@ -2549,7 +2569,6 @@ int mmc_pm_notify(struct notifier_block *notify_block,
 			break;
 		}
 		host->rescan_disable = 0;
-		host->power_notify_type = MMC_HOST_PW_NOTIFY_LONG;
 		spin_unlock_irqrestore(&host->lock, flags);
 		mmc_detect_change(host, 0);
 

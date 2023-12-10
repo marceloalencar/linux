@@ -34,13 +34,6 @@ struct synaptics_dsx_cap_button_map {
  * struct synaptics_dsx_platform_data - dsx platform data
  * @x_flip: x flip flag
  * @y_flip: y flip flag
- * @swap_axes: swap XY axes
- * @sensor_res_x: sensor x resolution value
- * @sensor_res_y: sensor y resolution value
- * @sensor_max_x: sensor maxim x value
- * @sensor_max_y: sensor maxim y value
- * @sensor_margin_x: sensor x margin value
- * @sensor_margin_y: sensor y margin value
  * @regulator_en: regulator enable flag
  * @irq_gpio: attention interrupt gpio
  * @irq_flags: flags used by the irq
@@ -51,17 +44,10 @@ struct synaptics_dsx_cap_button_map {
 struct synaptics_dsx_platform_data {
 	bool x_flip;
 	bool y_flip;
-	bool swap_axes;
-	int sensor_res_x;
-	int sensor_res_y;
-	int sensor_max_x;
-	int sensor_max_y;
-	int sensor_margin_x;
-	int sensor_margin_y;
+	bool regulator_en;
 	unsigned irq_gpio;
-	int irq_flags;
+	unsigned long irq_flags;
 	unsigned reset_gpio;
-	char avdd_name[20];
 	int (*gpio_config)(unsigned gpio, bool configure);
 	struct synaptics_dsx_cap_button_map *cap_button_map;
 };

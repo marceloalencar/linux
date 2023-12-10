@@ -27,7 +27,7 @@ Change log:
 #define _MLAN_DECL_H_
 
 /** MLAN release version */
-#define MLAN_RELEASE_VERSION		"434"
+#define MLAN_RELEASE_VERSION		"453"
 
 /** Re-define generic data types for MLAN/MOAL */
 /** Signed char (1-byte) */
@@ -71,7 +71,7 @@ typedef t_s32 t_sval;
 /** Structure packing begins */
 #define MLAN_PACK_START
 /** Structure packeing end */
-#define MLAN_PACK_END  __attribute__ ((packed))
+#define MLAN_PACK_END  __attribute__((packed))
 #else /* !__GNUC__ */
 #ifdef PRAGMA_PACK
 /** Structure packing begins */
@@ -117,7 +117,7 @@ typedef t_s32 t_sval;
 
 /** Macros for Data Alignment : address */
 #define ALIGN_ADDR(p, a)    \
-    ((((t_ptr)(p)) + (((t_ptr)(a)) - 1)) & ~(((t_ptr)(a)) - 1))
+	((((t_ptr)(p)) + (((t_ptr)(a)) - 1)) & ~(((t_ptr)(a)) - 1))
 
 /** Return the byte offset of a field in the given structure */
 #define MLAN_FIELD_OFFSET(type, field) ((t_u32)(t_ptr)&(((type *)0)->field))
@@ -150,14 +150,25 @@ typedef t_s32 t_sval;
 /** Default Win size attached during ADDBA request */
 #define MLAN_STA_AMPDU_DEF_TXWINSIZE       16
 /** Default Win size attached during ADDBA response */
-#define MLAN_STA_AMPDU_DEF_RXWINSIZE       32
+#define MLAN_STA_AMPDU_DEF_RXWINSIZE       64
+/** RX winsize for COEX */
+#define MLAN_STA_COEX_AMPDU_DEF_RXWINSIZE  16
 #endif /* STA_SUPPORT */
 #ifdef UAP_SUPPORT
 /** Default Win size attached during ADDBA request */
 #define MLAN_UAP_AMPDU_DEF_TXWINSIZE       32
 /** Default Win size attached during ADDBA response */
 #define MLAN_UAP_AMPDU_DEF_RXWINSIZE       16
+/** RX winsize for COEX */
+#define MLAN_UAP_COEX_AMPDU_DEF_RXWINSIZE  16
 #endif /* UAP_SUPPORT */
+
+#ifdef WIFI_DIRECT_SUPPORT
+/** WFD use the same window size for tx/rx */
+#define MLAN_WFD_AMPDU_DEF_TXRXWINSIZE     16
+/** RX winsize for COEX */
+#define MLAN_WFD_COEX_AMPDU_DEF_RXWINSIZE  16
+#endif
 /** Block ack timeout value */
 #define MLAN_DEFAULT_BLOCK_ACK_TIMEOUT  0xffff
 /** Maximum Tx Win size configured for ADDBA request [10 bits] */
@@ -179,8 +190,6 @@ typedef t_s32 t_sval;
 #define MLAN_RATE_INDEX_MCS7    19
 /** Rate index for MCS 9 */
 #define MLAN_RATE_INDEX_MCS9    21
-/** Rate index for MCS15 */
-#define MLAN_RATE_INDEX_MCS15   27
 /** Rate index for MCS 32 */
 #define MLAN_RATE_INDEX_MCS32   44
 /** Rate index for MCS 127 */
@@ -221,9 +230,9 @@ typedef t_u8 mlan_802_11_mac_addr[MLAN_MAC_ADDR_LENGTH];
 #define MLAN_FRAG_MAX_VALUE             (2346)
 
 /** Minimum tx retry count */
-#define MLAN_TX_RETRY_MIN 		(0)
+#define MLAN_TX_RETRY_MIN		(0)
 /** Maximum tx retry count */
-#define MLAN_TX_RETRY_MAX 		(14)
+#define MLAN_TX_RETRY_MAX		(14)
 
 /** define SDIO block size for data Tx/Rx */
 /* We support up to 480-byte block size due to FW buffer limitation. */
@@ -819,14 +828,6 @@ typedef struct _mlan_callbacks {
 /** Parameter disabled, override MLAN default setting */
 #define MLAN_INIT_PARA_DISABLED      2
 
-/** Control bit for stream 2X2 */
-#define FEATURE_CTRL_STREAM_2X2     MBIT(6)
-/** Control bit for DFS support */
-#define FEATURE_CTRL_DFS_SUPPORT    MBIT(7)
-
-/** Default feature control */
-#define FEATURE_CTRL_DEFAULT        0xffffffff
-
 /** mlan_device data structure */
 typedef struct _mlan_device {
     /** MOAL Handle */
@@ -865,8 +866,8 @@ typedef struct _mlan_device {
     /** 802.11d configuration */
 	t_u32 cfg_11d;
 #endif
-    /** Feature control bitmask */
-	t_u32 feature_control;
+    /** FW download CRC check flag */
+	t_u32 fw_crc_check;
     /** enable/disable rx work */
 	t_u8 rx_work;
 

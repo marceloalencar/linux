@@ -30,6 +30,7 @@
 #include <linux/of_irq.h>
 
 #include <asm/sched_clock.h>
+#include <asm/delay.h>
 #include <mach/addr-map.h>
 #include <mach/regs-timers.h>
 #include <mach/regs-apbc.h>
@@ -38,6 +39,16 @@
 #include <asm/mach/time.h>
 
 #include "clock.h"
+
+#ifdef CONFIG_PXA_32KTIMER
+#define CLOCK_TICK_RATE_32KHZ	32768
+#endif
+
+#ifdef CONFIG_ARCH_PROVIDES_UDELAY
+#define TIMER2_EN	(0x1 << 2)
+#else
+#define TIMER2_EN	0x0
+#endif
 
 #define TIMERS_VIRT_BASE	TIMERS1_VIRT_BASE
 
@@ -51,15 +62,66 @@ static void __iomem *mmp_timer_base = TIMERS_VIRT_BASE;
  */
 static inline uint32_t timer_read(void)
 {
-	int delay = 100;
+	u32 val = 0;
+
+#ifdef CONFIG_PXA_32KTIMER
+	u32 val2 = 0;
+	do {
+		val = __raw_readl(mmp_timer_base + TMR_CR(1));
+		val2 = __raw_readl(mmp_timer_base + TMR_CR(1));
+	} while (val2 != val);
+#else /* CONFIG_PXA_32KTIMER */
+	u32 delay = 3;
 
 	__raw_writel(1, mmp_timer_base + TMR_CVWR(1));
 
 	while (delay--)
-		cpu_relax();
-
-	return __raw_readl(mmp_timer_base + TMR_CVWR(1));
+		val = __raw_readl(mmp_timer_base + TMR_CVWR(1));
+#endif /* CONFIG_PXA_32KTIMER */
+	return val;
 }
+
+#ifdef CONFIG_ARCH_PROVIDES_UDELAY
+#define UDELAY_MAX_LOOP_STEP_US		20
+#define UDELAY_MIN_CPU_FREQ_MHZ		156
+static inline u32 timer_read_udelay_tick(void)
+{
+	u32 val;
+	u32 delay = 3;
+
+	__raw_writel(1, mmp_timer_base + TMR_CVWR(2));
+
+	while (delay--)
+		val = __raw_readl(mmp_timer_base + TMR_CVWR(2));
+
+	return val;
+}
+
+void __udelay(unsigned long usecs)
+{
+	u32 now, begin, end;
+	u32 ticks, loops;
+
+	ticks = usecs * CLOCK_TICK_RATE / 1000000;
+	if (usecs < UDELAY_MAX_LOOP_STEP_US)
+		loops = usecs * UDELAY_MIN_CPU_FREQ_MHZ;
+	else
+		loops = UDELAY_MAX_LOOP_STEP_US * UDELAY_MIN_CPU_FREQ_MHZ;
+
+	begin = timer_read_udelay_tick();
+	end = begin + ticks;
+
+	do {
+		__delay(loops);
+		now = timer_read_udelay_tick();
+	} while ((now - begin) < ticks);
+}
+
+void __const_udelay(unsigned long usecs)
+{
+	return __udelay(usecs);
+}
+#endif /* CONFIG_ARCH_PROVIDES_UDELAY */
 
 static u32 notrace mmp_read_sched_clock(void)
 {
@@ -78,7 +140,7 @@ static irqreturn_t timer_interrupt(int irq, void *dev_id)
 	/*
 	 * Disable timer 0.
 	 */
-	__raw_writel(0x02, mmp_timer_base + TMR_CER);
+	__raw_writel(0x02 | TIMER2_EN, mmp_timer_base + TMR_CER);
 
 	c->event_handler(c);
 
@@ -95,8 +157,12 @@ static int timer_set_next_event(unsigned long delta,
 	/*
 	 * Disable timer 0.
 	 */
-	__raw_writel(0x02, mmp_timer_base + TMR_CER);
+	__raw_writel(0x02 | TIMER2_EN, mmp_timer_base + TMR_CER);
 
+#ifdef CONFIG_PXA_32KTIMER
+	__raw_writel(TMR_CCR_CS_0(0) | TMR_CCR_CS_1(1),
+		mmp_timer_base + TMR_CCR);
+#endif
 	/*
 	 * Clear and enable timer match 0 interrupt.
 	 */
@@ -108,10 +174,14 @@ static int timer_set_next_event(unsigned long delta,
 	 */
 	__raw_writel(delta - 1, mmp_timer_base + TMR_TN_MM(0, 0));
 
+#ifdef CONFIG_PXA_32KTIMER
+	__raw_writel(TMR_CCR_CS_0(1) | TMR_CCR_CS_1(1),
+		mmp_timer_base + TMR_CCR);
+#endif
 	/*
 	 * Enable timer 0.
 	 */
-	__raw_writel(0x03, mmp_timer_base + TMR_CER);
+	__raw_writel(0x03 | TIMER2_EN, mmp_timer_base + TMR_CER);
 
 	local_irq_restore(flags);
 
@@ -141,7 +211,6 @@ static void timer_set_mode(enum clock_event_mode mode,
 static struct clock_event_device ckevt = {
 	.name		= "clockevent",
 	.features	= CLOCK_EVT_FEAT_ONESHOT,
-	.shift		= 32,
 	.rating		= 200,
 	.set_next_event	= timer_set_next_event,
 	.set_mode	= timer_set_mode,
@@ -162,16 +231,19 @@ static struct clocksource cksrc = {
 
 static void __init timer_config(void)
 {
-	uint32_t ccr = __raw_readl(mmp_timer_base + TMR_CCR);
+	uint32_t ccr;
 
 	__raw_writel(0x0, mmp_timer_base + TMR_CER); /* disable */
 
-	ccr &= (cpu_is_mmp2()) ? (TMR_CCR_CS_0(0) | TMR_CCR_CS_1(0)) :
-		(TMR_CCR_CS_0(3) | TMR_CCR_CS_1(3));
+#ifdef CONFIG_PXA_32KTIMER
+	ccr = TMR_CCR_CS_0(1) | TMR_CCR_CS_1(1);
+#else
+	ccr = TMR_CCR_CS_0(0) | TMR_CCR_CS_1(0);
+#endif
 	__raw_writel(ccr, mmp_timer_base + TMR_CCR);
 
-	/* set timer 0 to periodic mode, and timer 1 to free-running mode */
-	__raw_writel(0x2, mmp_timer_base + TMR_CMR);
+	/* set timer 0 to periodic mode, and timer 1/2 to free-running mode */
+	__raw_writel(0x2 | TIMER2_EN, mmp_timer_base + TMR_CMR);
 
 	__raw_writel(0x1, mmp_timer_base + TMR_PLCR(0)); /* periodic */
 	__raw_writel(0x7, mmp_timer_base + TMR_ICR(0));  /* clear status */
@@ -181,8 +253,13 @@ static void __init timer_config(void)
 	__raw_writel(0x7, mmp_timer_base + TMR_ICR(1));  /* clear status */
 	__raw_writel(0x0, mmp_timer_base + TMR_IER(1));
 
-	/* enable timer 1 counter */
-	__raw_writel(0x2, mmp_timer_base + TMR_CER);
+#ifdef CONFIG_ARCH_PROVIDES_UDELAY
+	__raw_writel(0x0, mmp_timer_base + TMR_PLCR(2)); /* free-running */
+	__raw_writel(0x7, mmp_timer_base + TMR_ICR(2));  /* clear status */
+	__raw_writel(0x0, mmp_timer_base + TMR_IER(2));
+#endif
+	/* enable timer 1/2 counter */
+	__raw_writel(0x2 | TIMER2_EN, mmp_timer_base + TMR_CER);
 }
 
 static struct irqaction timer_irq = {
@@ -196,16 +273,24 @@ void __init timer_init(int irq)
 {
 	timer_config();
 
+#ifdef CONFIG_PXA_32KTIMER
+	setup_sched_clock(mmp_read_sched_clock, 32, CLOCK_TICK_RATE_32KHZ);
+	clockevents_calc_mult_shift(&ckevt, CLOCK_TICK_RATE_32KHZ, 4);
+#else
 	setup_sched_clock(mmp_read_sched_clock, 32, CLOCK_TICK_RATE);
-
-	ckevt.mult = div_sc(CLOCK_TICK_RATE, NSEC_PER_SEC, ckevt.shift);
+	clockevents_calc_mult_shift(&ckevt, CLOCK_TICK_RATE, 4);
+#endif
 	ckevt.max_delta_ns = clockevent_delta2ns(MAX_DELTA, &ckevt);
 	ckevt.min_delta_ns = clockevent_delta2ns(MIN_DELTA, &ckevt);
 	ckevt.cpumask = cpumask_of(0);
+	ckevt.irq = irq;
 
 	setup_irq(irq, &timer_irq);
-
+#ifdef CONFIG_PXA_32KTIMER
+	clocksource_register_hz(&cksrc, CLOCK_TICK_RATE_32KHZ);
+#else
 	clocksource_register_hz(&cksrc, CLOCK_TICK_RATE);
+#endif
 	clockevents_register_device(&ckevt);
 }
 

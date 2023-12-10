@@ -405,6 +405,41 @@ struct snd_soc_dai_driver mmp_sspa_dai = {
 	.ops = &mmp_sspa_dai_ops,
 };
 
+/*
+ * logically system can enter suspend only when there is no active
+ * audio stream. here disable sysclk to ensure audio sspa clock are
+ * disabled. also would reserve audio pll register and disable audio
+ * clock in audio machine suspend function.
+ */
+#ifdef CONFIG_PM_SLEEP
+static int mmp_sspa_suspend(struct device *dev)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+	struct sspa_priv *priv = platform_get_drvdata(pdev);
+
+	clk_disable(priv->sysclk);
+
+	return 0;
+}
+
+/*
+ * here we resume the sspa sysclk no matter there is active audio
+ * stream or not. considering that android would always hold an
+ * active audio playback stream.
+ */
+static int mmp_sspa_resume(struct device *dev)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+	struct sspa_priv *priv = platform_get_drvdata(pdev);
+
+	clk_enable(priv->sysclk);
+
+	return 0;
+}
+#endif
+
+static SIMPLE_DEV_PM_OPS(mmp_sspa_pm_ops, mmp_sspa_suspend, mmp_sspa_resume);
+
 static __devinit int asoc_mmp_sspa_probe(struct platform_device *pdev)
 {
 	struct sspa_priv *priv;
@@ -468,6 +503,7 @@ static struct platform_driver asoc_mmp_sspa_driver = {
 	.driver = {
 		.name = "mmp-sspa-dai",
 		.owner = THIS_MODULE,
+		.pm = &mmp_sspa_pm_ops,
 	},
 	.probe = asoc_mmp_sspa_probe,
 	.remove = __devexit_p(asoc_mmp_sspa_remove),

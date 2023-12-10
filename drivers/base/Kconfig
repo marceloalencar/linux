@@ -181,17 +181,6 @@ config SOC_BUS
 
 source "drivers/base/regmap/Kconfig"
 
-config DMA_SHARED_BUFFER
-	bool
-	default n
-	select ANON_INODES
-	depends on EXPERIMENTAL
-	help
-	  This option enables the framework for buffer-sharing between
-	  multiple drivers. A buffer is associated with a file using driver
-	  APIs extension; the file's descriptor can then be passed on to other
-	  driver.
-
 config SYNC
 	bool "Synchronization framework"
 	default n
@@ -218,6 +207,18 @@ config SW_SYNC_USER
          Provides a user space API to the sw sync object.
          *WARNING* improper use of this can result in deadlocking kernel
 	 drivers from userspace.
+
+config DMA_SHARED_BUFFER
+	bool
+	default n
+	select ANON_INODES
+	depends on EXPERIMENTAL
+	help
+	  This option enables the framework for buffer-sharing between
+	  multiple drivers. A buffer is associated with a file using driver
+	  APIs extension; the file's descriptor can then be passed on to other
+	  driver.
+
 config CMA
 	bool "Contiguous Memory Allocator (EXPERIMENTAL)"
 	depends on HAVE_DMA_CONTIGUOUS && HAVE_MEMBLOCK && EXPERIMENTAL
