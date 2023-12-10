@@ -121,6 +121,32 @@
 
 #define PM805_CODEC_REG_SIZE			0x99
 
+#define PMIC_INDEX			PM805_CODEC_REG_SIZE
+
+#ifdef CONFIG_MFD_88PM822
+
+#define PM822_CLASS_D_1				PMIC_INDEX
+#define PM822_MIS_CLASS_D_1			(PMIC_INDEX + 1)
+#define PM822_MIS_CLASS_D_2			(PMIC_INDEX + 2)
+
+#define CODEC_TOTAL_REG_SIZE			(PMIC_INDEX + 3)
+#else
+#define PM800_CLASS_D_1				PMIC_INDEX
+#define PM800_CLASS_D_2				(PMIC_INDEX + 1)
+#define PM800_CLASS_D_3				(PMIC_INDEX + 2)
+#define PM800_CLASS_D_4				(PMIC_INDEX + 3)
+#define PM800_CLASS_D_5				(PMIC_INDEX + 4)
+
+#define CODEC_TOTAL_REG_SIZE			(PMIC_INDEX + 5)
+#endif
+
+#define PM800_CLASS_D_REG_BASE			0x48
+#define PM822_CLASS_D_REG_BASE			0x48
+#define PM822_MIS_CLASS_D_REG_1			0x61
+#define PM822_MIS_CLASS_D_REG_2			0x62
+
+#define PM800_AUDIO_MODE_EN			(0x1 << 3)
+
 /* bits definition */
 #define PM805_CODEC_CLK_DIR_IN		0
 #define PM805_CODEC_CLK_DIR_OUT		1
