@@ -218,6 +218,30 @@ enum {
 	PATH_OUT_HDMI,
 };
 
+enum {
+	/* get phy requested min path clock rate */
+	PHY_SYNC_CLKREQ,
+	/* get margin ratio which might be impacted by phy lane number */
+	PHY_SYNC_RATIO,
+};
+
+struct mmp_phy {
+	struct device *dev;
+	struct mutex lock;
+	const char *name;
+	/* use node to register to list */
+	struct list_head node;
+
+	/* path name used to connect to proper path configed */
+	const char *plat_path_name;
+
+	/* phy info and ops could be added here */
+	void *phy_data;
+	void (*set_mode)(struct mmp_phy *phy, struct mmp_mode *mode);
+	void (*set_onoff)(struct mmp_phy *phy, int status);
+	u32 (*get_sync_val)(struct mmp_phy *phy, int val_type);
+};
+
 /* path is main part of mmp-disp */
 struct mmp_path {
 	/* use node to register to list */
@@ -229,6 +253,7 @@ struct mmp_path {
 	int id;
 	const char *name;
 	int output_type;
+	struct mmp_phy *phy;
 	struct mmp_panel *panel;
 	void *plat_data;
 
@@ -321,6 +346,8 @@ extern struct mmp_path *mmp_register_path(
 extern void mmp_unregister_path(struct mmp_path *path);
 extern void mmp_register_panel(struct mmp_panel *panel);
 extern void mmp_unregister_panel(struct mmp_panel *panel);
+extern void mmp_register_phy(struct mmp_phy *phy);
+extern void mmp_unregister_phy(struct mmp_phy *phy);
 
 /* defintions for platform data */
 /* interface for buffer driver */

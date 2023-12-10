@@ -4,3 +4,9 @@ config MMP_PANEL_TPOHVGA
 	default n
 	help
 		tpohvga panel support
+
+config MMP_PANEL_NT35565
+	bool "MIPI panel NT35565 support"
+	default n
+	help
+		MIPI panel NT35565 support
