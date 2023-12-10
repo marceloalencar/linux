@@ -26,8 +26,6 @@
 #include <linux/tty_flip.h>
 #include <linux/slab.h>
 #include <linux/export.h>
-#include <linux/module.h>
-#include <linux/workqueue.h>
 
 #include "pxa910_u_serial.h"
 
@@ -96,13 +94,16 @@ struct pxa910_gs_buf {
  * (and thus for each /dev/ node).
  */
 struct pxa910_gs_port {
-	struct tty_port		port;
 	spinlock_t		port_lock;	/* guard port_* access */
 
 	struct pxa910_gserial	*port_usb;
+	struct tty_struct	*port_tty;
 
+	unsigned		open_count;
 	bool			openclose;	/* open/close in progress */
 	u8			port_num;
+
+	wait_queue_head_t	close_wait;	/* wait for last close */
 
 	struct list_head	read_pool;
 	int read_started;
@@ -110,8 +111,6 @@ struct pxa910_gs_port {
 	struct list_head	read_queue;
 	unsigned		n_read;
 	struct tasklet_struct	push;
-	struct workqueue_struct *tx_wq; /* tx workqueue */
-	struct work_struct tx_work; /* tx work */
 
 	struct list_head	write_pool;
 	int write_started;
@@ -133,7 +132,7 @@ static struct pxa910_portmaster {
 static unsigned n_modem_ports;
 static unsigned n_diag_ports;
 
-#define PXA910_GS_CLOSE_TIMEOUT		2		/* seconds */
+#define GS_CLOSE_TIMEOUT		15		/* seconds */
 
 
 #ifndef pr_vdebug
@@ -303,7 +302,7 @@ pxa910_gs_alloc_req(struct usb_ep *ep, unsigned len, gfp_t kmalloc_flags)
 
 	if (req != NULL) {
 		req->length = len;
-#ifdef CONFIG_PXA910_1G_DDR_WR
+#ifdef CONFIG_PXA910_1G_DDR_WORKAROUND
 		req->buf = kmalloc(len, kmalloc_flags | GFP_DMA);
 #else
 		req->buf = kmalloc(len, kmalloc_flags);
@@ -350,11 +349,6 @@ pxa910_gs_send_packet(struct pxa910_gs_port *port, char *packet, unsigned size)
 	return size;
 }
 
-static int pxa910_gs_start_tx(struct pxa910_gs_port *port)
-{
-	return queue_work(port->tx_wq, &port->tx_work);
-}
-
 /*
  * pxa910_gs_tx_worker
  *
@@ -366,27 +360,22 @@ static int pxa910_gs_start_tx(struct pxa910_gs_port *port)
  *
  * Context: port_usb is non-null.
  */
-void pxa910_gs_tx_worker(struct work_struct *work)
+static int pxa910_gs_start_tx(struct pxa910_gs_port *port)
+/*
+__releases(&port->port_lock)
+__acquires(&port->port_lock)
+*/
 {
-	struct pxa910_gs_port *port = (struct pxa910_gs_port *)
-		container_of(work, struct pxa910_gs_port, tx_work);
 	struct list_head	*pool;
-	struct usb_ep		*in = NULL;
+	struct usb_ep		*in;
 	int			status = 0;
 	bool			do_tty_wake = false;
-	unsigned long		flags;
 
-	if (NULL == port)
-		return;
+	if ((NULL == port) || (NULL == port->port_usb))
+		return 0;
 
 	pool = &port->write_pool;
-	if (port->port_usb)
-		in = port->port_usb->in;
-
-	if (!in)
-		return;
-
-	spin_lock_irqsave(&port->port_lock, flags);
+	in = port->port_usb->in;
 
 	while (!list_empty(pool)) {
 		struct usb_request	*req;
@@ -419,9 +408,9 @@ void pxa910_gs_tx_worker(struct work_struct *work)
 		 * NOTE that we may keep sending data for a while after
 		 * the TTY closed (dev->ioport->port.tty is NULL).
 		 */
-		spin_unlock_irqrestore(&port->port_lock, flags);
+		spin_unlock(&port->port_lock);
 		status = usb_ep_queue(in, req, GFP_ATOMIC);
-		spin_lock_irqsave(&port->port_lock, flags);
+		spin_lock(&port->port_lock);
 
 		if (status) {
 			pr_debug("%s: %s %s err %d\n",
@@ -440,12 +429,9 @@ void pxa910_gs_tx_worker(struct work_struct *work)
 	if (do_tty_wake && port->port_usb)
 		wake_up_interruptible(&port->port_usb->port_send);
 
-	if (do_tty_wake && port->port.tty)
-		tty_wakeup(port->port.tty);
-
-	spin_unlock_irqrestore(&port->port_lock, flags);
-
-	return;
+	if (do_tty_wake && port->port_tty)
+		tty_wakeup(port->port_tty);
+	return status;
 }
 
 /*
@@ -458,17 +444,13 @@ __acquires(&port->port_lock)
 */
 {
 	struct list_head	*pool;
-	struct usb_ep		*out = NULL;
+	struct usb_ep		*out;
 
-	if (NULL == port)
+	if ((NULL == port) || (NULL == port->port_usb))
 		return 0;
 
 	pool = &port->read_pool;
-	if (port->port_usb)
-		out = port->port_usb->out;
-
-	if (!out)
-		return 0;
+	out = port->port_usb->out;
 
 	while (!list_empty(pool)) {
 		struct usb_request	*req;
@@ -476,7 +458,7 @@ __acquires(&port->port_lock)
 		struct tty_struct	*tty;
 
 		/* no more rx if closed */
-		tty = port->port.tty;
+		tty = port->port_tty;
 		if (!tty)
 			break;
 
@@ -530,7 +512,7 @@ static void pxa910_gs_rx_push(unsigned long _port)
 
 	/* hand any queued data to the tty */
 	spin_lock_irq(&port->port_lock);
-	tty = port->port.tty;
+	tty = port->port_tty;
 	while (!list_empty(queue)) {
 		struct usb_request	*req;
 
@@ -552,7 +534,7 @@ static void pxa910_gs_rx_push(unsigned long _port)
 
 		default:
 			/* presumably a transient fault */
-			pr_warn("%d: unexpected RX status %d\n",
+			pr_warning(PREFIX "%d: unexpected RX status %d\n",
 					port->port_num, req->status);
 			/* FALLTHROUGH */
 		case 0:
@@ -574,7 +556,7 @@ static void pxa910_gs_rx_push(unsigned long _port)
 				size -= n;
 			}
 
-			count = tty_insert_flip_string(tty->port, packet, size);
+			count = tty_insert_flip_string(tty, packet, size);
 			if (count)
 				do_push = true;
 			if (count != size) {
@@ -596,7 +578,7 @@ recycle:
 	 * a workqueue, so we won't get callbacks and can hold port_lock
 	 */
 	if (tty && do_push)
-		tty_flip_buffer_push(tty->port);
+		tty_flip_buffer_push(tty);
 
 
 	/* We want our data queue to become empty ASAP, keeping data
@@ -612,7 +594,7 @@ recycle:
 			if (do_push)
 				tasklet_schedule(&port->push);
 			else
-				pr_warn("%d: RX not scheduled?\n",
+				pr_warning(PREFIX "%d: RX not scheduled?\n",
 					port->port_num);
 		}
 	}
@@ -648,7 +630,7 @@ pxa910_gs_write_complete(struct usb_ep *ep, struct usb_request *req)
 	switch (req->status) {
 	default:
 		/* presumably a transient fault */
-		pr_warn("%s: unexpected %s status %d\n",
+		pr_warning("%s: unexpected %s status %d\n",
 				__func__, ep->name, req->status);
 		/* FALL THROUGH */
 	case 0:
@@ -743,7 +725,7 @@ static int pxa910_gs_start_io(struct pxa910_gs_port *port)
 
 	/* unblock any pending writes into our circular buffer */
 	if (started) {
-		tty_wakeup(port->port.tty);
+		tty_wakeup(port->port_tty);
 	} else {
 		pxa910_gs_free_requests(ep, head, &port->read_allocated);
 		pxa910_gs_free_requests(port->port_usb->in, &port->write_pool,
@@ -765,7 +747,7 @@ static int pxa910_gs_start_io(struct pxa910_gs_port *port)
  */
 static int pxa910_gs_open(struct tty_struct *tty, struct file *file)
 {
-	int port_num;
+	int port_num = 0;
 	struct pxa910_gs_port *port;
 	int status;
 	char *ttydiag = "ttydiag";
@@ -790,9 +772,9 @@ static int pxa910_gs_open(struct tty_struct *tty, struct file *file)
 			spin_lock_irq(&port->port_lock);
 
 			/* already open?  Great. */
-			if (port->port.count) {
+			if (port->open_count) {
 				status = 0;
-				port->port.count++;
+				port->open_count++;
 
 			/* currently opening/closing? wait ... */
 			} else if (port->openclose) {
@@ -850,9 +832,9 @@ static int pxa910_gs_open(struct tty_struct *tty, struct file *file)
 	/* REVISIT maybe wait for "carrier detect" */
 
 	tty->driver_data = port;
-	port->port.tty = tty;
+	port->port_tty = tty;
 
-	port->port.count = 1;
+	port->open_count = 1;
 	port->openclose = false;
 
 	/* if connected, start the I/O stream */
@@ -895,11 +877,11 @@ static void pxa910_gs_close(struct tty_struct *tty, struct file *file)
 
 	spin_lock_irq(&port->port_lock);
 
-	if (port->port.count != 1) {
-		if (port->port.count == 0)
+	if (port->open_count != 1) {
+		if (port->open_count == 0)
 			WARN_ON(1);
 		else
-			--port->port.count;
+			--port->open_count;
 		goto exit;
 	}
 
@@ -909,7 +891,7 @@ static void pxa910_gs_close(struct tty_struct *tty, struct file *file)
 	 * and sleep if necessary
 	 */
 	port->openclose = true;
-	port->port.count = 0;
+	port->open_count = 0;
 
 	gser = port->port_usb;
 	if (gser && gser->disconnect)
@@ -922,7 +904,7 @@ static void pxa910_gs_close(struct tty_struct *tty, struct file *file)
 		spin_unlock_irq(&port->port_lock);
 		wait_event_interruptible_timeout(port->drain_wait,
 					pxa910_gs_writes_finished(port),
-					PXA910_GS_CLOSE_TIMEOUT * HZ);
+					GS_CLOSE_TIMEOUT * HZ);
 		spin_lock_irq(&port->port_lock);
 		gser = port->port_usb;
 	}
@@ -937,14 +919,14 @@ static void pxa910_gs_close(struct tty_struct *tty, struct file *file)
 		pxa910_gs_buf_clear(&port->port_write_buf);
 
 	tty->driver_data = NULL;
-	port->port.tty = NULL;
+	port->port_tty = NULL;
 
 	port->openclose = false;
 
 	pr_debug("gs_close: ttyGS%d (%p,%p) done!\n",
 			port->port_num, tty, file);
 
-	wake_up_interruptible(&port->port.close_wait);
+	wake_up_interruptible(&port->close_wait);
 exit:
 	spin_unlock_irq(&port->port_lock);
 }
@@ -1046,8 +1028,7 @@ static void pxa910_gs_unthrottle(struct tty_struct *tty)
 {
 	struct pxa910_gs_port		*port = tty->driver_data;
 	unsigned long		flags;
-	if (!port)
-		return;
+
 	spin_lock_irqsave(&port->port_lock, flags);
 	if (port->port_usb) {
 		/* Kickstart read queue processing.  We don't do xon/xoff,
@@ -1106,7 +1087,7 @@ pxa910_gs_port_alloc(unsigned port_num, struct usb_cdc_line_coding *coding)
 		return -ENOMEM;
 
 	spin_lock_init(&port->port_lock);
-	init_waitqueue_head(&port->port.close_wait);
+	init_waitqueue_head(&port->close_wait);
 	init_waitqueue_head(&port->drain_wait);
 
 	tasklet_init(&port->push, gs_rx_push, (unsigned long) port);
@@ -1205,7 +1186,7 @@ int pxa910_gserial_setup(struct usb_gadget *g, unsigned count)
 
 		tty_dev = tty_register_device(gs_tty_driver, i, &g->dev);
 		if (IS_ERR(tty_dev))
-			pr_warn("%s: no classdev for port %d, err %ld\n",
+			pr_warning("%s: no classdev for port %d, err %ld\n",
 				__func__, i, PTR_ERR(tty_dev));
 	}
 
@@ -1227,7 +1208,7 @@ static int pxa910_gs_closed(struct pxa910_gs_port *port)
 	int cond;
 
 	spin_lock_irq(&port->port_lock);
-	cond = (port->port.count == 0) && !port->openclose;
+	cond = (port->open_count == 0) && !port->openclose;
 	spin_unlock_irq(&port->port_lock);
 	return cond;
 }
@@ -1267,7 +1248,7 @@ void pxa910_gserial_cleanup(void)
 		tasklet_kill(&port->push);
 
 		/* wait for old opens to finish */
-		wait_event(port->port.close_wait, gs_closed(port));
+		wait_event(port->close_wait, gs_closed(port));
 
 		WARN_ON(port->port_usb != NULL);
 
@@ -1345,7 +1326,7 @@ int pxa910_gserial_connect(struct pxa910_gserial *gser, u8 port_num)
 	/* if it's already open, start I/O ... and notify the serial
 	 * protocol about open/close status (connect/disconnect).
 	 */
-	if (port->port.count) {
+	if (port->open_count) {
 		pr_debug("gserial_connect: start ttyGS%d\n", port->port_num);
 		pxa910_gs_start_io(port);
 		if (gser->connect)
@@ -1392,10 +1373,10 @@ void pxa910_gserial_disconnect(struct pxa910_gserial *gser)
 
 	port->port_usb = NULL;
 	gser->ioport = NULL;
-	if (port->port.count > 0 || port->openclose) {
+	if (port->open_count > 0 || port->openclose) {
 		wake_up_interruptible(&port->drain_wait);
-		if (port->port.tty)
-			tty_hangup(port->port.tty);
+		if (port->port_tty)
+			tty_hangup(port->port_tty);
 	}
 	spin_unlock_irqrestore(&port->port_lock, flags);
 
@@ -1408,7 +1389,7 @@ void pxa910_gserial_disconnect(struct pxa910_gserial *gser)
 
 	/* finally, free any unused/unusable I/O buffers */
 	spin_lock_irqsave(&port->port_lock, flags);
-	if (port->port.count == 0 && !port->openclose)
+	if (port->open_count == 0 && !port->openclose)
 		pxa910_gs_buf_free(&port->port_write_buf);
 	pxa910_gs_free_requests(gser->out, &port->read_pool, NULL);
 	pxa910_gs_free_requests(gser->out, &port->read_queue, NULL);

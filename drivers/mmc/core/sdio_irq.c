@@ -46,6 +46,9 @@ static int process_sdio_pending_irqs(struct mmc_host *host)
 	func = card->sdio_single_irq;
 	if (func && host->sdio_irq_pending) {
 		func->irq_handler(func);
+		if (func->func_status == func_suspended)
+			host->break_suspend = 1;
+
 		return 1;
 	}
 
@@ -66,6 +69,9 @@ static int process_sdio_pending_irqs(struct mmc_host *host)
 					mmc_card_id(card));
 				ret = -EINVAL;
 			} else if (func->irq_handler) {
+				if (func->func_status == func_suspended)
+					host->break_suspend = 1;
+
 				func->irq_handler(func);
 				count++;
 			} else {

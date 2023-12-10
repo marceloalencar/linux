@@ -50,7 +50,7 @@ struct pxa910_gserial {
 struct usb_request *
 pxa910_gs_alloc_req(struct usb_ep *ep, unsigned len, gfp_t flags);
 void pxa910_gs_free_req(struct usb_ep *, struct usb_request *req);
-void pxa910_gs_tx_worker(struct work_struct *work);
+
 /* port setup/teardown is handled by gadget driver */
 int pxa910_gserial_setup(struct usb_gadget *g, unsigned n_ports);
 void pxa910_gserial_cleanup(void);

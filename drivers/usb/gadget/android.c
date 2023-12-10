@@ -27,6 +27,7 @@
 #include <linux/usb/ch9.h>
 #include <linux/usb/composite.h>
 #include <linux/usb/gadget.h>
+#include <linux/usb/android_composite.h>
 
 #include "gadget_chips.h"
 
@@ -42,16 +43,23 @@
 #include "epautoconf.c"
 #include "composite.c"
 
-#include "pxa910_u_serial.c"
-#include "pxa910_f_diag.c"
-#include "pxa910_f_modem.c"
 #include "f_fs.c"
 #include "f_audio_source.c"
 #include "f_mass_storage.c"
+#include "pxa910_u_serial.c"
+#include "pxa910_f_diag.c"
+#include "pxa910_f_modem.c"
 #include "u_serial.c"
+#ifdef CONFIG_USB_DUN_SUPPORT
+#include "serial_acm.c"
+#endif
 #include "f_acm.c"
 #include "f_adb.c"
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_MTP
+#include "f_mtp_samsung.c"
+#else
 #include "f_mtp.c"
+#endif
 #include "f_accessory.c"
 #define USB_ETH_RNDIS y
 #include "f_rndis.c"
@@ -121,7 +129,9 @@ static struct class *android_class;
 static struct android_dev *_android_dev;
 static int android_bind_config(struct usb_configuration *c);
 static void android_unbind_config(struct usb_configuration *c);
-
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+static struct android_usb_platform_data *android_usb_pdata;
+#endif
 /* string IDs are assigned dynamically */
 #define STRING_MANUFACTURER_IDX		0
 #define STRING_PRODUCT_IDX		1
@@ -164,8 +174,6 @@ static struct usb_configuration android_config_driver = {
 	.label		= "android",
 	.unbind		= android_unbind_config,
 	.bConfigurationValue = 1,
-	.bmAttributes	= USB_CONFIG_ATT_ONE | USB_CONFIG_ATT_SELFPOWER,
-	.bMaxPower	= 0xFA, /* 500ma */
 };
 
 static void android_work(struct work_struct *data)
@@ -178,6 +186,12 @@ static void android_work(struct work_struct *data)
 	char **uevent_envp = NULL;
 	unsigned long flags;
 
+	if (!cdev)
+		return;
+
+	printk(KERN_DEBUG "usb: %s config=%p,connected=%d,sw_connected=%d\n",
+			__func__, cdev->config, dev->connected,
+			dev->sw_connected);
 	spin_lock_irqsave(&cdev->lock, flags);
 	if (cdev->config)
 		uevent_envp = configured;
@@ -188,10 +202,11 @@ static void android_work(struct work_struct *data)
 
 	if (uevent_envp) {
 		kobject_uevent_env(&dev->dev->kobj, KOBJ_CHANGE, uevent_envp);
-		pr_info("%s: sent uevent %s\n", __func__, uevent_envp[0]);
+		printk(KERN_DEBUG "usb: %s sent uevent %s\n",
+			 __func__, uevent_envp[0]);
 	} else {
-		pr_info("%s: did not send uevent (%d %d %p)\n", __func__,
-			 dev->connected, dev->sw_connected, cdev->config);
+		printk(KERN_DEBUG "usb: %s did not send uevent (%d %d %p)\n",
+		 __func__, dev->connected, dev->sw_connected, cdev->config);
 	}
 }
 
@@ -223,58 +238,6 @@ static void android_disable(struct android_dev *dev)
 
 /*-------------------------------------------------------------------------*/
 /* Supported functions initialization */
-
-/* Marvell modem function initialization */
-static int marvell_modem_function_init(struct android_usb_function *f,
-			struct usb_composite_dev *cdev)
-{
-	return pxa910_modem_gserial_setup(cdev->gadget, 1);
-}
-
-static void marvell_modem_function_cleanup(struct android_usb_function *f)
-{
-	pxa910_modem_gserial_cleanup();
-}
-
-int marvell_modem_function_bind_config(struct android_usb_function *f,
-			struct usb_configuration *c)
-{
-	int ret = pxa910_acm_bind_config(c, 0);
-	return ret;
-}
-
-static struct android_usb_function marvell_modem_function = {
-	.name           = "marvell_modem",
-	.init           = marvell_modem_function_init,
-	.cleanup        = marvell_modem_function_cleanup,
-	.bind_config    = marvell_modem_function_bind_config,
-};
-
-/* Marvell diag function initialization */
-static int marvell_diag_function_init(struct android_usb_function *f,
-					struct usb_composite_dev *cdev)
-{
-	return pxa910_diag_gserial_setup(cdev->gadget, 1);
-}
-
-static void marvell_diag_function_cleanup(struct android_usb_function *f)
-{
-	pxa910_diag_gserial_cleanup();
-}
-
-int marvell_diag_function_bind_config(struct android_usb_function *f,
-					struct usb_configuration *c)
-{
-	int ret = pxa910_diag_bind_config(c, 1);
-	return ret;
-}
-
-static struct android_usb_function marvell_diag_function = {
-	.name	= "marvell_diag",
-	.init = marvell_diag_function_init,
-	.cleanup	= marvell_diag_function_cleanup,
-	.bind_config	= marvell_diag_function_bind_config,
-};
 
 struct functionfs_config {
 	bool opened;
@@ -427,6 +390,57 @@ static int functionfs_check_dev_callback(const char *dev_name)
 	return 0;
 }
 
+/* Marvell modem function initialization */
+static int marvell_modem_function_init(struct android_usb_function *f,
+			struct usb_composite_dev *cdev)
+{
+	return pxa910_modem_gserial_setup(cdev->gadget, 1);
+}
+
+static void marvell_modem_function_cleanup(struct android_usb_function *f)
+{
+	pxa910_modem_gserial_cleanup();
+}
+
+int marvell_modem_function_bind_config(struct android_usb_function *f,
+			struct usb_configuration *c)
+{
+	int ret = pxa910_acm_bind_config(c, 0);
+	return ret;
+}
+
+static struct android_usb_function marvell_modem_function = {
+	.name           = "marvell_modem",
+	.init           = marvell_modem_function_init,
+	.cleanup        = marvell_modem_function_cleanup,
+	.bind_config    = marvell_modem_function_bind_config,
+};
+
+/* Marvell diag function initialization */
+static int marvell_diag_function_init(struct android_usb_function *f,
+					struct usb_composite_dev *cdev)
+{
+	return pxa910_diag_gserial_setup(cdev->gadget, 1);
+}
+
+static void marvell_diag_function_cleanup(struct android_usb_function *f)
+{
+	pxa910_diag_gserial_cleanup();
+}
+
+int marvell_diag_function_bind_config(struct android_usb_function *f,
+					struct usb_configuration *c)
+{
+	int ret = pxa910_diag_bind_config(c, 1);
+	return ret;
+}
+
+static struct android_usb_function marvell_diag_function = {
+	.name	= "marvell_diag",
+	.init = marvell_diag_function_init,
+	.cleanup	= marvell_diag_function_cleanup,
+	.bind_config	= marvell_diag_function_bind_config,
+};
 
 struct adb_data {
 	bool opened;
@@ -530,11 +544,23 @@ static int
 acm_function_init(struct android_usb_function *f,
 		struct usb_composite_dev *cdev)
 {
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+	int ret;
+	struct acm_function_config *config;
+#endif
 	f->config = kzalloc(sizeof(struct acm_function_config), GFP_KERNEL);
 	if (!f->config)
 		return -ENOMEM;
 
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+	ret = gserial_setup(cdev->gadget, MAX_ACM_INSTANCES);
+	/* default setting */
+	config = f->config;
+	config->instances = 1;
+	return ret;
+#else
 	return gserial_setup(cdev->gadget, MAX_ACM_INSTANCES);
+#endif
 }
 
 static void acm_function_cleanup(struct android_usb_function *f)
@@ -942,21 +968,81 @@ static int mass_storage_function_init(struct android_usb_function *f,
 					struct usb_composite_dev *cdev)
 {
 	struct mass_storage_function_config *config;
+	struct fsg_common *common;
 	int err;
-
+	#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+	int i;
+	#endif
 	config = kzalloc(sizeof(struct mass_storage_function_config),
 								GFP_KERNEL);
 	if (!config)
 		return -ENOMEM;
 
-	/* Init nluns=1 by default */
-	config->nluns = 1;
-	err = mass_storage_fsg_init(cdev, f, config);
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+	if (android_usb_pdata && android_usb_pdata->nluns != 0) {
+		/* Some device use sd card or not.
+		 * If you want to modify nluns,
+		 * please change nluns of standard android USB platform data
+		 * Please do not modify nluns directly in this function.
+		 * Every model uses same android file.
+		 */
+		printk(KERN_DEBUG "usb: %s pdata->nluns=%d, cdfs = %d\n",
+					__func__, android_usb_pdata->nluns,
+					android_usb_pdata->cdfs_support);
+		config->fsg.nluns = android_usb_pdata->nluns;
+		for (i = 0; i < android_usb_pdata->nluns; i++) {
+			config->fsg.luns[i].removable = 1;
+			config->fsg.luns[i].nofua = 1;
+		}
+
+		common = fsg_common_init(NULL, cdev, &config->fsg);
+		if (IS_ERR(common)) {
+			kfree(config);
+			return PTR_ERR(common);
+		}
+
+		for (i = 0; i < android_usb_pdata->nluns; i++) {
+			char luns[5];
+			err = snprintf(luns, 5, "lun%d", i);
+			if (err == 0) {
+				printk(KERN_ERR "usb: %s snprintf error\n",
+						__func__);
+				kfree(config);
+				return err;
+			}
+			err = sysfs_create_link(&f->dev->kobj,
+					&common->luns[i].dev.kobj,
+					luns);
 	if (err) {
 		kfree(config);
 		return err;
 	}
+		}
+	} else {
+#endif
+		/* original mainline code */
+		printk(KERN_DEBUG "usb: %s pdata is not available. nluns=1\n",
+				__func__);
+		config->fsg.nluns = 1;
+		config->fsg.luns[0].removable = 1;
 
+		common = fsg_common_init(NULL, cdev, &config->fsg);
+		if (IS_ERR(common)) {
+			kfree(config);
+			return PTR_ERR(common);
+		}
+
+		err = sysfs_create_link(&f->dev->kobj,
+					&common->luns[0].dev.kobj,
+					"lun");
+		if (err) {
+			kfree(config);
+			return err;
+		}
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+	}
+#endif
+	config->common = common;
 	f->config = config;
 	return 0;
 }
@@ -1145,9 +1231,9 @@ static struct android_usb_function audio_source_function = {
 };
 
 static struct android_usb_function *supported_functions[] = {
+	&ffs_function,
 	&marvell_modem_function,
 	&marvell_diag_function,
-	&ffs_function,
 	&adb_function,
 	&acm_function,
 	&mtp_function,
@@ -1167,7 +1253,7 @@ static int android_init_functions(struct android_usb_function **functions,
 	struct android_usb_function *f;
 	struct device_attribute **attrs;
 	struct device_attribute *attr;
-	int err;
+	int err = 0;
 	int index = 0;
 
 	for (; (f = *functions++); index++) {
@@ -1235,6 +1321,7 @@ android_bind_enabled_functions(struct android_dev *dev,
 	int ret;
 
 	list_for_each_entry(f, &dev->enabled_functions, enabled_list) {
+		printk(KERN_DEBUG "usb: %s f:%s\n", __func__, f->name);
 		ret = f->bind_config(f, c);
 		if (ret) {
 			pr_err("%s: %s failed", __func__, f->name);
@@ -1260,6 +1347,7 @@ static int android_enable_function(struct android_dev *dev, char *name)
 {
 	struct android_usb_function **functions = dev->functions;
 	struct android_usb_function *f;
+	printk(KERN_DEBUG "usb: %s name=%s\n", __func__, name);
 	while ((f = *functions++)) {
 		if (!strcmp(name, f->name)) {
 			list_add_tail(&f->enabled_list,
@@ -1282,8 +1370,11 @@ functions_show(struct device *pdev, struct device_attribute *attr, char *buf)
 
 	mutex_lock(&dev->mutex);
 
-	list_for_each_entry(f, &dev->enabled_functions, enabled_list)
+	list_for_each_entry(f, &dev->enabled_functions, enabled_list) {
+		printk(KERN_DEBUG "usb: %s enabled_func=%s\n",
+				__func__, f->name);
 		buff += sprintf(buff, "%s,", f->name);
+	}
 
 	mutex_unlock(&dev->mutex);
 
@@ -1313,7 +1404,8 @@ functions_store(struct device *pdev, struct device_attribute *attr,
 
 	INIT_LIST_HEAD(&dev->enabled_functions);
 
-	strlcpy(buf, buff, sizeof(buf));
+	printk(KERN_DEBUG "usb: %s buff=%s\n", __func__, buff);
+	strncpy(buf, buff, sizeof(buf));
 	b = strim(buf);
 
 	while (b) {
@@ -1321,6 +1413,7 @@ functions_store(struct device *pdev, struct device_attribute *attr,
 		if (!name)
 			continue;
 
+		if (name) {
 		is_ffs = 0;
 		strlcpy(aliases, dev->ffs_aliases, sizeof(aliases));
 		a = aliases;
@@ -1347,8 +1440,19 @@ functions_store(struct device *pdev, struct device_attribute *attr,
 
 		err = android_enable_function(dev, name);
 		if (err)
-			pr_err("android_usb: Cannot enable '%s' (%d)",
-							   name, err);
+			pr_err("android_usb: Cannot enable '%s' (%d)", name, err);
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+
+			/* Enable ACM function, if MTP is enabled. */
+			if (!strcmp(name, "mtp")) {
+				err = android_enable_function(dev, "acm");
+				if (err)
+					pr_err(
+					"android_usb: Cannot enable '%s'",
+					name);
+			}
+#endif
+		}
 	}
 
 	mutex_unlock(&dev->mutex);
@@ -1360,6 +1464,7 @@ static ssize_t enable_show(struct device *pdev, struct device_attribute *attr,
 			   char *buf)
 {
 	struct android_dev *dev = dev_get_drvdata(pdev);
+	printk(KERN_DEBUG "usb: %s dev->enabled=%d\n", __func__,  dev->enabled);
 	return sprintf(buf, "%d\n", dev->enabled);
 }
 
@@ -1378,7 +1483,10 @@ static ssize_t enable_store(struct device *pdev, struct device_attribute *attr,
 	mutex_lock(&dev->mutex);
 
 	sscanf(buff, "%d", &enabled);
+	printk(KERN_DEBUG "usb: %s enabled=%d, !dev->enabled=%d\n",
+			__func__, enabled, !dev->enabled);
 	if (enabled && !dev->enabled) {
+		cdev->next_string_id = 0;
 		/*
 		 * Update values in composite driver's copy of
 		 * device descriptor.
@@ -1387,8 +1495,33 @@ static ssize_t enable_store(struct device *pdev, struct device_attribute *attr,
 		cdev->desc.idProduct = device_desc.idProduct;
 		cdev->desc.bcdDevice = device_desc.bcdDevice;
 		cdev->desc.bDeviceClass = device_desc.bDeviceClass;
+
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+		list_for_each_entry(f, &dev->enabled_functions, enabled_list) {
+			printk(KERN_DEBUG "usb: %s f:%s\n", __func__, f->name);
+			if (!strcmp(f->name, "acm")) {
+				printk(KERN_DEBUG "usb: acm is enabled. (bcdDevice=0x400)\n");
+				/* Samsung KIES needs fixed bcdDevice number */
+				cdev->desc.bcdDevice = cpu_to_le16(0x0400);
+			}
+
+		}
+		strncpy(manufacturer_string, "SAMSUNG",
+				sizeof(manufacturer_string) - 1);
+		strncpy(product_string, "SAMSUNG_Android",
+				sizeof(product_string) - 1);
+#endif
 		cdev->desc.bDeviceSubClass = device_desc.bDeviceSubClass;
 		cdev->desc.bDeviceProtocol = device_desc.bDeviceProtocol;
+		printk(KERN_DEBUG "usb: %s vendor=%x,product=%x,bcdDevice=%x",
+				__func__, cdev->desc.idVendor,
+				cdev->desc.idProduct, cdev->desc.bcdDevice);
+		printk(KERN_DEBUG ",Class=%x,SubClass=%x,Protocol=%x\n",
+				cdev->desc.bDeviceClass,
+				cdev->desc.bDeviceSubClass,
+				cdev->desc.bDeviceProtocol);
+		printk(KERN_DEBUG "usb: %s next cmd : usb_add_config\n",
+				__func__);
 		list_for_each_entry(f, &dev->enabled_functions, enabled_list) {
 			if (f->enable)
 				f->enable(f);
@@ -1429,6 +1562,7 @@ static ssize_t state_show(struct device *pdev, struct device_attribute *attr,
 		state = "CONNECTED";
 	spin_unlock_irqrestore(&cdev->lock, flags);
 out:
+	printk(KERN_DEBUG "usb: %s buf=%s\n", __func__, state);
 	return sprintf(buf, "%s\n", state);
 }
 
@@ -1529,6 +1663,8 @@ static int android_bind(struct usb_composite_dev *cdev)
 	struct usb_gadget	*gadget = cdev->gadget;
 	int			gcnum, id, ret;
 
+	printk(KERN_DEBUG "usb: %s disconnect\n", __func__);
+
 	/*
 	 * Start disconnected. Userspace will connect the gadget once
 	 * it is done configuring the functions.
@@ -1574,7 +1710,6 @@ static int android_bind(struct usb_composite_dev *cdev)
 		device_desc.bcdDevice = __constant_cpu_to_le16(0x9999);
 	}
 
-	usb_gadget_set_selfpowered(gadget);
 	dev->cdev = cdev;
 
 	return 0;
@@ -1583,7 +1718,7 @@ static int android_bind(struct usb_composite_dev *cdev)
 static int android_usb_unbind(struct usb_composite_dev *cdev)
 {
 	struct android_dev *dev = _android_dev;
-
+	printk(KERN_DEBUG "usb: %s\n", __func__);
 	cancel_work_sync(&dev->work);
 	android_cleanup_functions(dev->functions);
 	return 0;
@@ -1684,12 +1819,33 @@ static int android_create_device(struct android_dev *dev)
 	return 0;
 }
 
+#ifdef CONFIG_USB_ANDROID_SAMSUNG_COMPOSITE
+static int android_probe(struct platform_device *pdev)
+{
+	android_usb_pdata = pdev->dev.platform_data;
 
+	printk(KERN_INFO "usb: %s pdata: %p\n", __func__, android_usb_pdata);
+
+	if (android_usb_pdata) {
+		printk(KERN_INFO "usb: %s nluns=%d\n", __func__,
+				android_usb_pdata->nluns);
+	} else {
+		printk(KERN_INFO "usb: %s pdata is not available\n", __func__);
+	}
+	return 0;
+}
+
+static struct platform_driver android_platform_driver = {
+	.driver = { .name = "android_usb", },
+	.probe = android_probe,
+};
+#endif
 static int __init init(void)
 {
 	struct android_dev *dev;
 	int err;
 
+	printk(KERN_DEBUG "usb: %s\n", __func__);
 	android_class = class_create(THIS_MODULE, "android_usb");
 	if (IS_ERR(android_class))
 		return PTR_ERR(android_class);
@@ -1716,6 +1872,14 @@ static int __init init(void)
 	/* Override composite driver functions */
 	composite_driver.setup = android_setup;
 	composite_driver.disconnect = android_disconnect;
+#ifdef CONFIG_USB_DUN_SUPPORT
+	err = modem_misc_register();
+	if (err) {
+		printk(KERN_ERR "usb: %s modem misc register is failed\n",
+				__func__);
+		return err;
+	}
+#endif
 
 	return usb_composite_probe(&android_usb_driver, android_bind);
 }
