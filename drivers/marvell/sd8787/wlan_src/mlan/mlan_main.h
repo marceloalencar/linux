@@ -146,13 +146,13 @@ do {                \
 /** Log entry point for debugging */
 #define ENTER()     \
 do {                \
-	PRINTM(MENTRY, "Enter: %s\n", __FUNCTION__);   \
+	PRINTM(MENTRY, "Enter: %s\n", __func__);   \
 } while (0)
 
 /** Log exit point for debugging */
 #define LEAVE()     \
 do {                \
-	PRINTM(MENTRY, "Leave: %s\n", __FUNCTION__);   \
+	PRINTM(MENTRY, "Leave: %s\n", __func__);   \
 } while (0)
 
 /** Find minimum */
@@ -304,7 +304,7 @@ extern t_void(*assert_callback) (IN t_void * pmoal_handle, IN t_u32 cond);
 #define MASSERT(cond)                   \
 do {                                    \
 	if (!(cond)) {                      \
-	    PRINTM(MFATAL, "ASSERT: %s: %i\n", __FUNCTION__, __LINE__); \
+	    PRINTM(MFATAL, "ASSERT: %s: %i\n", __func__, __LINE__); \
 	    if (assert_callback) {          \
 			assert_callback(MNULL, (t_ptr)(cond)); \
 	    } else {                        \
@@ -464,6 +464,15 @@ do {                                    \
 
 /** Debug command number */
 #define DBG_CMD_NUM	10
+
+/** Hotspot status enable */
+#define HOTSPOT_ENABLED                 MTRUE
+/** Hotspot status disable */
+#define HOTSPOT_DISABLED                MFALSE
+/** inteworking indication in extended capa IE */
+#define HOTSPOT_ENABLE_INTERWORKING_IND MBIT(0)
+/** TDLS indication in extended capa IE */
+#define HOTSPOT_ENABLE_TDLS_IND         MBIT(1)
 
 /** Info for debug purpose */
 typedef struct _wlan_dbg {
@@ -626,7 +635,7 @@ typedef struct _tidTbl {
 #define NO_PKT_PRIO_TID    -1
 
 /** Max driver packet delay in msec */
-#define WMM_DRV_DELAY_MAX	510
+#define WMM_DRV_DELAY_MAX	0
 
 /** Struct of WMM DESC */
 typedef struct _wmm_desc {
@@ -636,6 +645,8 @@ typedef struct _wmm_desc {
 	t_u32 packets_out[MAX_NUM_TID];
     /** Packets queued */
 	t_u32 pkts_queued[MAX_NUM_TID];
+    /** Packets paused */
+	t_u32 pkts_paused[MAX_NUM_TID];
     /** Spin lock to protect ra_list */
 	t_void *ra_list_spinlock;
 
@@ -676,6 +687,8 @@ typedef struct _wlan_802_11_security_t {
 	t_u32 authentication_mode;
     /** Encryption mode */
 	t_u32 encryption_mode;
+    /** Hotspot OSEN enabled */
+	t_u8 osen_enabled;
 } wlan_802_11_security_t;
 
 /** Current Basic Service Set State Structure */
@@ -1023,6 +1036,10 @@ typedef struct _mlan_private {
 	t_u8 wapi_ie[256];
     /** WAPI IE length */
 	t_u8 wapi_ie_len;
+    /** OSEN IE */
+	t_u8 osen_ie[256];
+    /** OSEN IE length */
+	t_u8 osen_ie_len;
     /** Pointer to the station table */
 	mlan_list_head sta_list;
 
@@ -1094,6 +1111,7 @@ typedef struct _mlan_private {
 	t_u32 op_code;
     /** IP address */
 	t_u8 ip_addr[IPADDR_LEN];
+	t_u32 hotspot_cfg;
 #ifdef STA_SUPPORT
 	ExtCap_t ext_cap;
 #endif
@@ -1464,6 +1482,8 @@ typedef struct _mlan_init_para {
 	t_u32 dfs_master_radar_det_en;
     /** 802.11H DFS Slave Radar Detect */
 	t_u32 dfs_slave_radar_det_en;
+    /** FW download CRC check flag */
+	t_u32 fw_crc_check;
 } mlan_init_para, *pmlan_init_para;
 
 /** Adapter data structure for MLAN */
@@ -1840,15 +1860,8 @@ typedef struct _mlan_adapter {
 	t_u8 *pcal_data;
     /** Cal data length  */
 	t_u32 cal_data_len;
-    /** Feature control bitmask */
-	t_u32 feature_control;
 
 } mlan_adapter, *pmlan_adapter;
-
-/** Check if stream 2X2 enabled */
-#define IS_STREAM_2X2(x)            ((x) & FEATURE_CTRL_STREAM_2X2)
-/** Check if DFS support enabled */
-#define IS_DFS_SUPPORT(x)           ((x) & FEATURE_CTRL_DFS_SUPPORT)
 
 /** Ethernet packet type for EAPOL */
 #define MLAN_ETHER_PKT_TYPE_EAPOL	(0x888E)
@@ -1896,7 +1909,7 @@ mlan_status wlan_prepare_cmd(IN pmlan_private priv,
 			     IN t_void * pioctl_buf, IN t_void * pdata_buf);
 
 /** cmd timeout handler */
-t_void wlan_cmd_timeout_func(t_void * FunctionContext);
+t_void wlan_cmd_timeout_func(t_void * function_context);
 /** process host cmd */
 mlan_status wlan_misc_ioctl_host_cmd(IN pmlan_adapter pmadapter,
 				     IN pmlan_ioctl_req pioctl_req);
@@ -2528,6 +2541,8 @@ mlan_status wlan_set_drvdbg(IN pmlan_adapter pmadapter,
 			    IN pmlan_ioctl_req pioctl_req);
 #endif
 
+mlan_status wlan_misc_hotspot_cfg(IN pmlan_adapter pmadapter,
+				  IN pmlan_ioctl_req pioctl_req);
 #ifdef STA_SUPPORT
 mlan_status wlan_misc_ext_capa_cfg(IN pmlan_adapter pmadapter,
 				   IN pmlan_ioctl_req pioctl_req);
@@ -2652,10 +2667,11 @@ t_void wlan_delay_func(mlan_adapter * pmadapter, t_u32 delay, t_delay_unit u);
 #define wlan_udelay(p, n)  wlan_delay_func(p, n, USEC)
 
 /** Function to check if any command is pending in the queue */
-#define IS_COMMAND_PENDING(pmadapter) ((cmd_ctrl_node *)util_peek_list(pmadapter->pmoal_handle, \
-										&pmadapter->cmd_pending_q,\
-										pmadapter->callbacks.moal_spin_lock,\
-										pmadapter->callbacks.moal_spin_unlock))
+#define IS_COMMAND_PENDING(pmadapter) \
+			((cmd_ctrl_node *)util_peek_list(pmadapter->pmoal_handle, \
+			&pmadapter->cmd_pending_q,\
+			pmadapter->callbacks.moal_spin_lock,\
+			pmadapter->callbacks.moal_spin_unlock))
 
 /** Get BSS number from priv */
 #define GET_BSS_NUM(priv)   ((priv)->bss_num)
@@ -2814,9 +2830,8 @@ wlan_get_privs_by_cond(mlan_adapter * pmadapter,
 	for (i = 0; i < pmadapter->priv_num; i++) {
 		pmpriv = pmadapter->priv[i];
 		if (pmpriv) {
-			if (check_cond(pmpriv)) {
+			if (check_cond(pmpriv))
 				ppriv_list[count++] = pmpriv;
-			}
 		}
 	}
 
@@ -2861,13 +2876,11 @@ wlan_get_privs_by_two_cond(mlan_adapter * pmadapter,
 		pmpriv = pmadapter->priv[i];
 		if (pmpriv) {
 			if (and_conditions) {
-				if (check_cond(pmpriv) && check_cond_2(pmpriv)) {
+				if (check_cond(pmpriv) && check_cond_2(pmpriv))
 					ppriv_list[count++] = pmpriv;
-				}
 			} else {
-				if (check_cond(pmpriv) || check_cond_2(pmpriv)) {
+				if (check_cond(pmpriv) || check_cond_2(pmpriv))
 					ppriv_list[count++] = pmpriv;
-				}
 			}
 		}
 	}

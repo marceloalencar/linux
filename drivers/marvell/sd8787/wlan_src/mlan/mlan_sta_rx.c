@@ -47,6 +47,58 @@ typedef struct {
 
 } EthII_Hdr_t;
 
+/** IPv4 ARP request header */
+typedef MLAN_PACK_START struct {
+    /** Hardware type */
+	t_u16 Htype;
+    /** Protocol type */
+	t_u16 Ptype;
+    /** Hardware address length */
+	t_u8 addr_len;
+    /** Protocol address length */
+	t_u8 proto_len;
+    /** Operation code */
+	t_u16 op_code;
+    /** Source mac address */
+	t_u8 src_mac[MLAN_MAC_ADDR_LENGTH];
+    /** Sender IP address */
+	t_u8 src_ip[4];
+    /** Destination mac address */
+	t_u8 dst_mac[MLAN_MAC_ADDR_LENGTH];
+    /** Destination IP address */
+	t_u8 dst_ip[4];
+} MLAN_PACK_END IPv4_ARP_t;
+
+/** IPv6 Nadv packet header */
+typedef MLAN_PACK_START struct {
+    /** IP protocol version */
+	t_u8 version;
+    /** flow label */
+	t_u8 flow_lab[3];
+    /** Payload length */
+	t_u16 payload_len;
+    /** Next header type */
+	t_u8 next_hdr;
+    /** Hot limit */
+	t_u8 hop_limit;
+    /** Source address */
+	t_u8 src_addr[16];
+    /** Destination address */
+	t_u8 dst_addr[16];
+    /** ICMP type */
+	t_u8 icmp_type;
+    /** IPv6 Code */
+	t_u8 ipv6_code;
+    /** IPv6 Checksum */
+	t_u16 ipv6_checksum;
+    /** Flags */
+	t_u32 flags;
+    /** Target address */
+	t_u8 taget_addr[16];
+    /** Reserved */
+	t_u8 rev[8];
+} MLAN_PACK_END IPv6_Nadv_t;
+
 /********************************************************
 		Global Variables
 ********************************************************/
@@ -58,6 +110,56 @@ typedef struct {
 /********************************************************
 		Global functions
 ********************************************************/
+/**
+ *  @brief This function check and discard IPv4 and IPv6 gratuitous broadcast packets
+ *
+ *  @param prx_pkt     A pointer to RxPacketHdr_t structure of received packet
+ *  @param pmadapter   A pointer to pmlan_adapter structure
+ *  @return            TRUE if found such type of packets, FALSE not found
+ */
+static t_u8
+discard_gratuitous_ARP_msg(RxPacketHdr_t * prx_pkt, pmlan_adapter pmadapter)
+{
+	t_u8 proto_ARP_type[] = { 0x08, 0x06 };
+	t_u8 proto_ARP_type_v6[] = { 0x86, 0xDD };
+	IPv4_ARP_t *parp_hdr;
+	IPv6_Nadv_t *pNadv_hdr;
+	t_u8 ret = MFALSE;
+
+	/* IPV4 pkt check * A gratuitous ARP is an ARP packet * where the
+	   source and destination IP are both set to * the IP of the machine
+	   issuing the packet. */
+	if (memcmp
+	    (pmadapter, proto_ARP_type, &prx_pkt->eth803_hdr.h803_len,
+	     sizeof(proto_ARP_type)) == 0) {
+		parp_hdr = (IPv4_ARP_t *) (&prx_pkt->rfc1042_hdr);
+		/* Graguitous ARP can be ARP request or ARP reply */
+		if ((parp_hdr->op_code == mlan_htons(0x01)) ||
+		    (parp_hdr->op_code == mlan_htons(0x02))) {
+			if (memcmp
+			    (pmadapter, parp_hdr->src_ip, parp_hdr->dst_ip,
+			     4) == 0) {
+				ret = MTRUE;
+			}
+		}
+	}
+
+	/* IPV6 pkt check * An unsolicited Neighbor Advertisement pkt is *
+	   marked by a cleared Solicited Flag */
+	if (memcmp
+	    (pmadapter, proto_ARP_type_v6, &prx_pkt->eth803_hdr.h803_len,
+	     sizeof(proto_ARP_type_v6)) == 0) {
+		pNadv_hdr = (IPv6_Nadv_t *) (&prx_pkt->rfc1042_hdr);
+		/* Check Nadv type: next header is ICMPv6 and icmp type is Nadv */
+		if (pNadv_hdr->next_hdr == 0x3A && pNadv_hdr->icmp_type == 0x88) {
+			if ((pNadv_hdr->flags & mlan_htonl(0x40000000)) == 0) {
+				ret = MTRUE;
+			}
+		}
+	}
+
+	return ret;
+}
 
 /**
  *  @brief This function processes received packet and forwards it
@@ -94,9 +196,9 @@ wlan_process_rx_packet(pmlan_adapter pmadapter, pmlan_buffer pmbuf)
 /** Size of debugging structure */
 #define SIZE_OF_DBG_STRUCT 4
 	if (prx_pd->rx_pkt_type == PKT_TYPE_DEBUG) {
-		t_u8 dbgType;
-		dbgType = *(t_u8 *) & prx_pkt->eth803_hdr;
-		if (dbgType == DBG_TYPE_SMALL) {
+		t_u8 dbg_type;
+		dbg_type = *(t_u8 *) & prx_pkt->eth803_hdr;
+		if (dbg_type == DBG_TYPE_SMALL) {
 			PRINTM(MFW_D, "\n");
 			DBG_HEXDUMP(MFW_D, "FWDBG",
 				    (char *)((t_u8 *) & prx_pkt->eth803_hdr +
@@ -155,6 +257,13 @@ wlan_process_rx_packet(pmlan_adapter pmadapter, pmlan_buffer pmbuf)
 		HEXDUMP("RX Data: LLC/SNAP",
 			(t_u8 *) & prx_pkt->rfc1042_hdr,
 			sizeof(prx_pkt->rfc1042_hdr));
+		if ((priv->hotspot_cfg & HOTSPOT_ENABLED) &&
+		    discard_gratuitous_ARP_msg(prx_pkt, pmadapter)) {
+			ret = MLAN_STATUS_SUCCESS;
+			PRINTM(MDATA,
+			       "Bypass sending Gratuitous ARP frame to Kernel.\n");
+			goto done;
+		}
 		/* Chop off the RxPD */
 		hdr_chop =
 			(t_u32) ((t_ptr) & prx_pkt->eth803_hdr -
@@ -191,9 +300,8 @@ wlan_process_rx_packet(pmlan_adapter pmadapter, pmlan_buffer pmbuf)
 		       "STA Rx Error: moal_recv_packet returned error\n");
 	}
 done:
-	if (ret != MLAN_STATUS_PENDING) {
+	if (ret != MLAN_STATUS_PENDING)
 		wlan_free_mlan_buffer(pmadapter, pmbuf);
-	}
 	LEAVE();
 
 	return ret;

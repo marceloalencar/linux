@@ -105,6 +105,8 @@ void wlan_11n_delete_bastream(mlan_private * priv, t_u8 * del_ba);
 int wlan_get_rxreorder_tbl(mlan_private * priv, rx_reorder_tbl * buf);
 /** get tx ba stream table */
 int wlan_get_txbastream_tbl(mlan_private * priv, tx_ba_stream_tbl * buf);
+/** send delba */
+void wlan_11n_delba(mlan_private * priv, int tid);
 /** Minimum number of AMSDU */
 #define MIN_NUM_AMSDU 2
 /** AMSDU Aggr control cmd resp */
@@ -120,6 +122,9 @@ mlan_status wlan_cmd_amsdu_aggr_ctrl(mlan_private * priv,
 				     HostCmd_DS_COMMAND * cmd,
 				     int cmd_action, void *pdata_buf);
 
+/** get channel offset */
+t_u8 wlan_get_second_channel_offset(int chan);
+
 /** clean up txbastream_tbl */
 void wlan_11n_cleanup_txbastream_tbl(mlan_private * priv, t_u8 * ra);
 /**
@@ -134,9 +139,8 @@ is_station_11n_enabled(mlan_private * priv, t_u8 * mac)
 {
 	sta_node *sta_ptr = MNULL;
 	sta_ptr = wlan_get_station_entry(priv, mac);
-	if (sta_ptr) {
+	if (sta_ptr)
 		return (sta_ptr->is_11n_enabled) ? MTRUE : MFALSE;
-	}
 	return MFALSE;
 }
 
@@ -152,9 +156,8 @@ get_station_max_amsdu_size(mlan_private * priv, t_u8 * mac)
 {
 	sta_node *sta_ptr = MNULL;
 	sta_ptr = wlan_get_station_entry(priv, mac);
-	if (sta_ptr) {
+	if (sta_ptr)
 		return sta_ptr->max_amsdu;
-	}
 	return 0;
 }
 
@@ -196,9 +199,8 @@ disable_station_ampdu(mlan_private * priv, t_u8 tid, t_u8 * ra)
 {
 	sta_node *sta_ptr = MNULL;
 	sta_ptr = wlan_get_station_entry(priv, ra);
-	if (sta_ptr) {
+	if (sta_ptr)
 		sta_ptr->ampdu_sta[tid] = BA_STREAM_NOT_ALLOWED;
-	}
 	return;
 }
 

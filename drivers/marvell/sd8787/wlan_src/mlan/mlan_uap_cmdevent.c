@@ -2357,11 +2357,10 @@ wlan_uap_cmd_key_material(IN pmlan_private pmpriv,
 		PRINTM(MCMND, "Set WEP Key\n");
 		goto done;
 	}
-	if (pkey->key_flags & KEY_FLAG_GROUP_KEY) {
+	if (pkey->key_flags & KEY_FLAG_GROUP_KEY)
 		pkey_material->key_param_set.key_info |= KEY_INFO_MCAST_KEY;
-	} else {
+	else
 		pkey_material->key_param_set.key_info |= KEY_INFO_UCAST_KEY;
-	}
 	if (pkey->key_flags & KEY_FLAG_AES_MCAST_IGTK)
 		pkey_material->key_param_set.key_info = KEY_INFO_CMAC_AES_KEY;
 	if (pkey->key_flags & KEY_FLAG_SET_TX_KEY)
@@ -2653,8 +2652,8 @@ wlan_check_uap_capability(pmlan_private priv, pmlan_buffer pevent)
 		(MrvlIEtypesHeader_t *) (pevent->pbuf + pevent->data_offset +
 					 BSS_START_EVENT_FIX_SIZE);
 	const t_u8 wmm_oui[4] = { 0x00, 0x50, 0xf2, 0x02 };
-	IEEEtypes_WmmParameter_t WmmParamIe;
-	MrvlIEtypes_channel_band_t *pChanInfo;
+	IEEEtypes_WmmParameter_t wmm_param_ie;
+	MrvlIEtypes_channel_band_t *pchan_info;
 	priv->wmm_enabled = MFALSE;
 	priv->pkt_fwd = MFALSE;
 	priv->is_11n_enabled = MFALSE;
@@ -2686,13 +2685,13 @@ wlan_check_uap_capability(pmlan_private priv, pmlan_buffer pevent)
 				priv->wmm_enabled = MFALSE;
 				wlan_wmm_setup_ac_downgrade(priv);
 				priv->wmm_enabled = MTRUE;
-				memcpy(priv->adapter, &WmmParamIe,
+				memcpy(priv->adapter, &wmm_param_ie,
 				       ((t_u8 *) tlv + 2),
 				       sizeof(IEEEtypes_WmmParameter_t));
-				WmmParamIe.vend_hdr.len = (t_u8) tlv_len;
-				WmmParamIe.vend_hdr.element_id = WMM_IE;
+				wmm_param_ie.vend_hdr.len = (t_u8) tlv_len;
+				wmm_param_ie.vend_hdr.element_id = WMM_IE;
 				wlan_wmm_setup_queue_priorities(priv,
-								&WmmParamIe);
+								&wmm_param_ie);
 			}
 		}
 		if (tlv_type == TLV_TYPE_UAP_PKT_FWD_CTL) {
@@ -2710,8 +2709,8 @@ wlan_check_uap_capability(pmlan_private priv, pmlan_buffer pevent)
 		if (tlv_type == TLV_TYPE_UAP_CHAN_BAND_CONFIG) {
 			DBG_HEXDUMP(MCMD_D, "chan_band_config tlv", tlv,
 				    tlv_len + sizeof(MrvlIEtypesHeader_t));
-			pChanInfo = (MrvlIEtypes_channel_band_t *) tlv;
-			priv->uap_channel = pChanInfo->channel;
+			pchan_info = (MrvlIEtypes_channel_band_t *) tlv;
+			priv->uap_channel = pchan_info->channel;
 			PRINTM(MCMND, "uap_channel FW: 0x%x\n",
 			       priv->uap_channel);
 		}
@@ -2995,10 +2994,6 @@ wlan_ops_uap_prepare_cmd(IN t_void * priv,
 		ret = wlan_cmd_reject_addba_req(pmpriv, cmd_ptr, cmd_action,
 						pdata_buf);
 		break;
-	case HostCmd_CMD_TX_BF_CFG:
-		ret = wlan_cmd_tx_bf_cfg(pmpriv, cmd_ptr, cmd_action,
-					 pdata_buf);
-		break;
 #if defined(WIFI_DIRECT_SUPPORT)
 	case HostCmd_CMD_SET_BSS_MODE:
 		cmd_ptr->command = wlan_cpu_to_le16(cmd_no);
@@ -3067,10 +3062,6 @@ wlan_ops_uap_prepare_cmd(IN t_void * priv,
 						 pdata_buf);
 		break;
 #endif
-	case HostCmd_CMD_802_11_RF_ANTENNA:
-		ret = wlan_cmd_802_11_rf_antenna(pmpriv, cmd_ptr, cmd_action,
-						 pdata_buf);
-		break;
 	case HostCmd_CMD_MAC_REG_ACCESS:
 	case HostCmd_CMD_BBP_REG_ACCESS:
 	case HostCmd_CMD_RF_REG_ACCESS:
@@ -3230,9 +3221,6 @@ wlan_ops_uap_process_cmdresp(IN t_void * priv,
 	case HostCmd_CMD_REJECT_ADDBA_REQ:
 		ret = wlan_ret_reject_addba_req(pmpriv, resp, pioctl_buf);
 		break;
-	case HostCmd_CMD_TX_BF_CFG:
-		ret = wlan_ret_tx_bf_cfg(pmpriv, resp, pioctl_buf);
-		break;
 	case HostCmd_CMD_VERSION_EXT:
 		ret = wlan_ret_ver_ext(pmpriv, resp, pioctl_buf);
 		break;
@@ -3262,9 +3250,6 @@ wlan_ops_uap_process_cmdresp(IN t_void * priv,
 		ret = wlan_ret_p2p_params_config(pmpriv, resp, pioctl_buf);
 		break;
 #endif
-	case HostCmd_CMD_802_11_RF_ANTENNA:
-		ret = wlan_ret_802_11_rf_antenna(pmpriv, resp, pioctl_buf);
-		break;
 	case HostCmd_CMD_MAC_REG_ACCESS:
 	case HostCmd_CMD_BBP_REG_ACCESS:
 	case HostCmd_CMD_RF_REG_ACCESS:

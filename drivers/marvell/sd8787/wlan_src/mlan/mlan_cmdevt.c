@@ -175,48 +175,46 @@ wlan_dump_info(mlan_adapter * pmadapter, t_u8 reason)
 					pcmd_node->cmdbuf->pbuf +
 					pcmd_node->cmdbuf->data_offset +
 					INTF_HEADER_LEN;
-				for (i = 0; i < 16; i++) {
+				for (i = 0; i < 16; i++)
 					PRINTM(MERROR, "%02x ", *pcmd_buf++);
-				}
 				PRINTM(MERROR, "\n");
 			}
 			pmpriv = pcmd_node->priv;
-			if (pmpriv) {
+			if (pmpriv)
 				PRINTM(MERROR, "BSS type = %d BSS role= %d\n",
 				       pmpriv->bss_type, pmpriv->bss_role);
-			}
 		}
 	}
 	PRINTM(MERROR, "mlan_processing =%d\n", pmadapter->mlan_processing);
 	PRINTM(MERROR, "mlan_rx_processing =%d\n",
 	       pmadapter->mlan_rx_processing);
+	PRINTM(MERROR, "rx_pkts_queued=%d\n",
+	       util_scalar_read(pmadapter->pmoal_handle,
+				&pmadapter->rx_pkts_queued, MNULL, MNULL));
+
 	PRINTM(MERROR, "more_task_flag = %d\n", pmadapter->more_task_flag);
 	PRINTM(MERROR, "num_cmd_timeout = %d\n",
 	       pmadapter->dbg.num_cmd_timeout);
 	PRINTM(MERROR, "last_cmd_index = %d\n", pmadapter->dbg.last_cmd_index);
 	PRINTM(MERROR, "last_cmd_id = ");
-	for (i = 0; i < DBG_CMD_NUM; i++) {
+	for (i = 0; i < DBG_CMD_NUM; i++)
 		PRINTM(MERROR, "0x%x ", pmadapter->dbg.last_cmd_id[i]);
-	}
 	PRINTM(MERROR, "\n");
 	PRINTM(MERROR, "last_cmd_act = ");
-	for (i = 0; i < DBG_CMD_NUM; i++) {
+	for (i = 0; i < DBG_CMD_NUM; i++)
 		PRINTM(MERROR, "0x%x ", pmadapter->dbg.last_cmd_act[i]);
-	}
 	PRINTM(MERROR, "\n");
 	PRINTM(MERROR, "last_cmd_resp_index = %d\n",
 	       pmadapter->dbg.last_cmd_resp_index);
 	PRINTM(MERROR, "last_cmd_resp_id = ");
-	for (i = 0; i < DBG_CMD_NUM; i++) {
+	for (i = 0; i < DBG_CMD_NUM; i++)
 		PRINTM(MERROR, "0x%x ", pmadapter->dbg.last_cmd_resp_id[i]);
-	}
 	PRINTM(MERROR, "\n");
 	PRINTM(MERROR, "last_event_index = %d\n",
 	       pmadapter->dbg.last_event_index);
 	PRINTM(MERROR, "last_event = ");
-	for (i = 0; i < DBG_CMD_NUM; i++) {
+	for (i = 0; i < DBG_CMD_NUM; i++)
 		PRINTM(MERROR, "0x%x ", pmadapter->dbg.last_event[i]);
-	}
 	PRINTM(MERROR, "\n");
 
 	PRINTM(MERROR, "num_data_h2c_failure = %d\n",
@@ -993,9 +991,8 @@ wlan_alloc_cmd_buffer(IN mlan_adapter * pmadapter)
 		}
 	}
 
-	for (i = 0; i < MRVDRV_NUM_OF_CMD_BUFFER; i++) {
+	for (i = 0; i < MRVDRV_NUM_OF_CMD_BUFFER; i++)
 		wlan_insert_cmd_to_free_q(pmadapter, &pcmd_array[i]);
-	}
 	ret = MLAN_STATUS_SUCCESS;
 done:
 	LEAVE();
@@ -1586,9 +1583,8 @@ wlan_process_cmdresp(mlan_adapter * pmadapter)
 
 	if (!(orig_cmdresp_no & HostCmd_RET_BIT)) {
 		PRINTM(MERROR, "CMD_RESP: Invalid response to command!\n");
-		if (pioctl_buf) {
+		if (pioctl_buf)
 			pioctl_buf->status_code = MLAN_ERROR_FW_CMDRESP;
-		}
 		wlan_insert_cmd_to_free_q(pmadapter, pmadapter->curr_cmd);
 		wlan_request_cmd_lock(pmadapter);
 		pmadapter->curr_cmd = MNULL;
@@ -1738,17 +1734,15 @@ wlan_cmd_timeout_func(t_void * function_context)
 		pcmd_buf =
 			pcmd_node->cmdbuf->pbuf +
 			pcmd_node->cmdbuf->data_offset + INTF_HEADER_LEN;
-		for (i = 0; i < 16; i++) {
+		for (i = 0; i < 16; i++)
 			PRINTM(MERROR, "%02x ", *pcmd_buf++);
-		}
 		PRINTM(MERROR, "\n");
 	}
 
 	pmpriv = pcmd_node->priv;
-	if (pmpriv) {
+	if (pmpriv)
 		PRINTM(MERROR, "BSS type = %d BSS role= %d\n", pmpriv->bss_type,
 		       pmpriv->bss_role);
-	}
 	wlan_dump_info(pmadapter, REASON_CODE_CMD_TIMEOUT);
 
 	if (pmadapter->hw_status == WlanHardwareStatusInitializing)
@@ -2210,11 +2204,10 @@ wlan_host_sleep_wakeup_event(pmlan_private priv)
 {
 	ENTER();
 
-	if (priv->adapter->is_hs_configured) {
+	if (priv->adapter->is_hs_configured)
 		wlan_recv_event(priv, MLAN_EVENT_ID_FW_HS_WAKEUP, MNULL);
-	} else {
+	else
 		PRINTM(MWARN, "hs_wakeup: Host Sleep not configured !!!\n");
-	}
 
 	LEAVE();
 }
@@ -3292,11 +3285,10 @@ wlan_ret_get_hw_spec(IN pmlan_private pmpriv,
 
 	pmadapter->fw_cap_info = wlan_le32_to_cpu(hw_spec->fw_cap_info);
 #ifdef STA_SUPPORT
-	if (IS_SUPPORT_MULTI_BANDS(pmadapter)) {
+	if (IS_SUPPORT_MULTI_BANDS(pmadapter))
 		pmadapter->fw_bands = (t_u8) GET_FW_DEFAULT_BANDS(pmadapter);
-	} else {
+	else
 		pmadapter->fw_bands = BAND_B;
-	}
 
 	pmadapter->config_bands = pmadapter->fw_bands;
 	for (i = 0; i < pmadapter->priv_num; i++) {
@@ -3364,9 +3356,8 @@ wlan_ret_get_hw_spec(IN pmlan_private pmpriv,
 	wlan_show_devmcssupport(pmadapter, pmadapter->hw_dev_mcs_support);
 	pmadapter->mp_end_port = wlan_le16_to_cpu(hw_spec->mp_end_port);
 
-	for (i = 1; i <= (unsigned)(MAX_PORT - pmadapter->mp_end_port); i++) {
+	for (i = 1; i <= (unsigned)(MAX_PORT - pmadapter->mp_end_port); i++)
 		pmadapter->mp_data_port_mask &= ~(1 << (MAX_PORT - i));
-	}
 
 	pmadapter->max_mgmt_ie_index =
 		wlan_le16_to_cpu(hw_spec->mgmt_buf_count);
@@ -3618,8 +3609,8 @@ wlan_cmd_p2p_params_config(IN pmlan_private pmpriv,
 		&cmd->params.p2p_params_config;
 	mlan_ds_wifi_direct_config *cfg =
 		(mlan_ds_wifi_direct_config *) pdata_buf;
-	MrvlIEtypes_NoA_setting_t *pNoA_tlv = MNULL;
-	MrvlIEtypes_OPP_PS_setting_t *pOPP_PS_tlv = MNULL;
+	MrvlIEtypes_NoA_setting_t *pnoa_tlv = MNULL;
+	MrvlIEtypes_OPP_PS_setting_t *popp_ps_tlv = MNULL;
 	t_u8 *tlv = MNULL;
 	ENTER();
 
@@ -3630,19 +3621,19 @@ wlan_cmd_p2p_params_config(IN pmlan_private pmpriv,
 		tlv = (t_u8 *) p2p_config +
 			sizeof(HostCmd_DS_WIFI_DIRECT_PARAM_CONFIG);
 		if (cfg->flags & WIFI_DIRECT_NOA) {
-			pNoA_tlv = (MrvlIEtypes_NoA_setting_t *) tlv;
-			pNoA_tlv->header.type =
+			pnoa_tlv = (MrvlIEtypes_NoA_setting_t *) tlv;
+			pnoa_tlv->header.type =
 				wlan_cpu_to_le16(TLV_TYPE_WIFI_DIRECT_NOA);
-			pNoA_tlv->header.len =
+			pnoa_tlv->header.len =
 				wlan_cpu_to_le16(sizeof
 						 (MrvlIEtypes_NoA_setting_t) -
 						 sizeof(MrvlIEtypesHeader_t));
-			pNoA_tlv->enable = cfg->noa_enable;
-			pNoA_tlv->index = wlan_cpu_to_le16(cfg->index);
-			pNoA_tlv->noa_count = cfg->noa_count;
-			pNoA_tlv->noa_duration =
+			pnoa_tlv->enable = cfg->noa_enable;
+			pnoa_tlv->index = wlan_cpu_to_le16(cfg->index);
+			pnoa_tlv->noa_count = cfg->noa_count;
+			pnoa_tlv->noa_duration =
 				wlan_cpu_to_le32(cfg->noa_duration);
-			pNoA_tlv->noa_interval =
+			pnoa_tlv->noa_interval =
 				wlan_cpu_to_le32(cfg->noa_interval);
 			cmd->size += sizeof(MrvlIEtypes_NoA_setting_t);
 			tlv += sizeof(MrvlIEtypes_NoA_setting_t);
@@ -3652,15 +3643,15 @@ wlan_cmd_p2p_params_config(IN pmlan_private pmpriv,
 			       (int)cfg->noa_duration, (int)cfg->noa_interval);
 		}
 		if (cfg->flags & WIFI_DIRECT_OPP_PS) {
-			pOPP_PS_tlv = (MrvlIEtypes_OPP_PS_setting_t *) tlv;
-			pOPP_PS_tlv->header.type =
+			popp_ps_tlv = (MrvlIEtypes_OPP_PS_setting_t *) tlv;
+			popp_ps_tlv->header.type =
 				wlan_cpu_to_le16(TLV_TYPE_WIFI_DIRECT_OPP_PS);
-			pOPP_PS_tlv->header.len =
+			popp_ps_tlv->header.len =
 				wlan_cpu_to_le16(sizeof
 						 (MrvlIEtypes_OPP_PS_setting_t)
 						 - sizeof(MrvlIEtypesHeader_t));
-			pOPP_PS_tlv->enable = cfg->opp_ps_enable;
-			pOPP_PS_tlv->ct_window = cfg->ct_window;
+			popp_ps_tlv->enable = cfg->opp_ps_enable;
+			popp_ps_tlv->ct_window = cfg->ct_window;
 			cmd->size += sizeof(MrvlIEtypes_OPP_PS_setting_t);
 			PRINTM(MCMND, "Set OPP_PS: enable=%d ct_win=%d\n",
 			       cfg->opp_ps_enable, cfg->ct_window);
@@ -3688,8 +3679,8 @@ wlan_ret_p2p_params_config(IN pmlan_private pmpriv,
 	HostCmd_DS_WIFI_DIRECT_PARAM_CONFIG *p2p_config =
 		&resp->params.p2p_params_config;
 	mlan_ds_misc_cfg *cfg = MNULL;
-	MrvlIEtypes_NoA_setting_t *pNoA_tlv = MNULL;
-	MrvlIEtypes_OPP_PS_setting_t *pOPP_PS_tlv = MNULL;
+	MrvlIEtypes_NoA_setting_t *pnoa_tlv = MNULL;
+	MrvlIEtypes_OPP_PS_setting_t *popp_ps_tlv = MNULL;
 	MrvlIEtypesHeader_t *tlv = MNULL;
 	t_u16 tlv_buf_left = 0;
 	t_u16 tlv_type = 0;
@@ -3717,23 +3708,23 @@ wlan_ret_p2p_params_config(IN pmlan_private pmpriv,
 				}
 				switch (tlv_type) {
 				case TLV_TYPE_WIFI_DIRECT_NOA:
-					pNoA_tlv =
+					pnoa_tlv =
 						(MrvlIEtypes_NoA_setting_t *)
 						tlv;
 					cfg->param.p2p_config.flags |=
 						WIFI_DIRECT_NOA;
 					cfg->param.p2p_config.noa_enable =
-						pNoA_tlv->enable;
+						pnoa_tlv->enable;
 					cfg->param.p2p_config.index =
-						wlan_le16_to_cpu(pNoA_tlv->
+						wlan_le16_to_cpu(pnoa_tlv->
 								 index);
 					cfg->param.p2p_config.noa_count =
-						pNoA_tlv->noa_count;
+						pnoa_tlv->noa_count;
 					cfg->param.p2p_config.noa_duration =
-						wlan_le32_to_cpu(pNoA_tlv->
+						wlan_le32_to_cpu(pnoa_tlv->
 								 noa_duration);
 					cfg->param.p2p_config.noa_interval =
-						wlan_le32_to_cpu(pNoA_tlv->
+						wlan_le32_to_cpu(pnoa_tlv->
 								 noa_interval);
 					PRINTM(MCMND,
 					       "Get NOA: enable=%d index=%d, count=%d, duration=%d interval=%d\n",
@@ -3746,15 +3737,15 @@ wlan_ret_p2p_params_config(IN pmlan_private pmpriv,
 					       noa_interval);
 					break;
 				case TLV_TYPE_SSID:
-					pOPP_PS_tlv =
+					popp_ps_tlv =
 						(MrvlIEtypes_OPP_PS_setting_t *)
 						tlv;
 					cfg->param.p2p_config.flags |=
 						WIFI_DIRECT_OPP_PS;
 					cfg->param.p2p_config.opp_ps_enable =
-						pOPP_PS_tlv->enable;
+						popp_ps_tlv->enable;
 					cfg->param.p2p_config.ct_window =
-						pOPP_PS_tlv->ct_window;
+						popp_ps_tlv->ct_window;
 					PRINTM(MCMND,
 					       "Get OPP_PS: enable=%d ct_win=%d\n",
 					       cfg->param.p2p_config.
@@ -3849,54 +3840,18 @@ wlan_cmd_802_11_rf_antenna(IN pmlan_private pmpriv,
 			   IN t_u16 cmd_action, IN t_void * pdata_buf)
 {
 	HostCmd_DS_802_11_RF_ANTENNA *pantenna = &cmd->params.antenna;
-	mlan_ds_ant_cfg *ant_cfg = (mlan_ds_ant_cfg *) pdata_buf;
-	typedef struct _HostCmd_DS_802_11_RF_ANTENNA_1X1 {
-	/** Action */
-		t_u16 action;
-	/**  Antenna or 0xffff (diversity) */
-		t_u16 antenna_mode;
-	} HostCmd_DS_802_11_RF_ANTENNA_1X1;
-	HostCmd_DS_802_11_RF_ANTENNA_1X1 *pantenna_1x1 =
-		(HostCmd_DS_802_11_RF_ANTENNA_1X1 *) & cmd->params.antenna;
 
 	ENTER();
 	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_802_11_RF_ANTENNA);
-	if (!IS_STREAM_2X2(pmpriv->adapter->feature_control))
-		cmd->size =
-			wlan_cpu_to_le16(sizeof
-					 (HostCmd_DS_802_11_RF_ANTENNA_1X1) +
-					 S_DS_GEN);
-	else
-		cmd->size =
-			wlan_cpu_to_le16(sizeof(HostCmd_DS_802_11_RF_ANTENNA) +
-					 S_DS_GEN);
+	cmd->size =
+		wlan_cpu_to_le16(sizeof(HostCmd_DS_802_11_RF_ANTENNA) +
+				 S_DS_GEN);
 
 	if (cmd_action == HostCmd_ACT_GEN_SET) {
-		if (IS_STREAM_2X2(pmpriv->adapter->feature_control)) {
-			pantenna->action_tx =
-				wlan_cpu_to_le16(HostCmd_ACT_SET_TX);
-			pantenna->tx_antenna_mode =
-				wlan_cpu_to_le16((t_u16) ant_cfg->tx_antenna);
-			pantenna->action_rx =
-				wlan_cpu_to_le16(HostCmd_ACT_SET_RX);
-			pantenna->rx_antenna_mode =
-				wlan_cpu_to_le16((t_u16) ant_cfg->rx_antenna);
-		} else {
-			pantenna_1x1->action =
-				wlan_cpu_to_le16(HostCmd_ACT_SET_BOTH);
-			pantenna_1x1->antenna_mode =
-				wlan_cpu_to_le16(*(t_u16 *) pdata_buf);
-		}
+		pantenna->action = wlan_cpu_to_le16(HostCmd_ACT_SET_BOTH);
+		pantenna->antenna_mode = wlan_cpu_to_le16(*(t_u16 *) pdata_buf);
 	} else {
-		if (IS_STREAM_2X2(pmpriv->adapter->feature_control)) {
-			pantenna->action_tx =
-				wlan_cpu_to_le16(HostCmd_ACT_GET_TX);
-			pantenna->action_rx =
-				wlan_cpu_to_le16(HostCmd_ACT_GET_RX);
-		} else {
-			pantenna_1x1->action =
-				wlan_cpu_to_le16(HostCmd_ACT_GET_BOTH);
-		}
+		pantenna->action = wlan_cpu_to_le16(HostCmd_ACT_GET_BOTH);
 	}
 	LEAVE();
 	return MLAN_STATUS_SUCCESS;
@@ -3917,38 +3872,17 @@ wlan_ret_802_11_rf_antenna(IN pmlan_private pmpriv,
 			   IN mlan_ioctl_req * pioctl_buf)
 {
 	HostCmd_DS_802_11_RF_ANTENNA *pantenna = &resp->params.antenna;
-	t_u16 tx_ant_mode = wlan_le16_to_cpu(pantenna->tx_antenna_mode);
-	t_u16 rx_ant_mode = wlan_le16_to_cpu(pantenna->rx_antenna_mode);
-	typedef struct _HostCmd_DS_802_11_RF_ANTENNA_1X1 {
-	    /** Action */
-		t_u16 action;
-	    /**  Antenna or 0xffff (diversity) */
-		t_u16 antenna_mode;
-	} HostCmd_DS_802_11_RF_ANTENNA_1X1;
-	HostCmd_DS_802_11_RF_ANTENNA_1X1 *pantenna_1x1 =
-		(HostCmd_DS_802_11_RF_ANTENNA_1X1 *) & resp->params.antenna;
-	t_u16 ant_mode = wlan_le16_to_cpu(pantenna_1x1->antenna_mode);
+	t_u16 ant_mode = wlan_le16_to_cpu(pantenna->antenna_mode);
 	mlan_ds_radio_cfg *radio = MNULL;
 
 	ENTER();
 
-	if (IS_STREAM_2X2(pmpriv->adapter->feature_control))
-		PRINTM(MINFO, "RF_ANT_RESP: Tx action = 0x%x, Tx Mode = 0x%04x"
-		       " Rx action = 0x%x, Rx Mode = 0x%04x\n",
-		       wlan_le16_to_cpu(pantenna->action_tx), tx_ant_mode,
-		       wlan_le16_to_cpu(pantenna->action_rx), rx_ant_mode);
-	else
-		PRINTM(MINFO, "RF_ANT_RESP: action = 0x%x, Mode = 0x%04x\n",
-		       wlan_le16_to_cpu(pantenna_1x1->action), ant_mode);
+	PRINTM(MINFO, "RF_ANT_RESP: action = 0x%x, Mode = 0x%04x\n",
+	       wlan_le16_to_cpu(pantenna->action), ant_mode);
 
 	if (pioctl_buf) {
 		radio = (mlan_ds_radio_cfg *) pioctl_buf->pbuf;
-		if (IS_STREAM_2X2(pmpriv->adapter->feature_control)) {
-			radio->param.ant_cfg.tx_antenna = tx_ant_mode;
-			radio->param.ant_cfg.rx_antenna = rx_ant_mode;
-		} else {
-			radio->param.antenna = ant_mode;
-		}
+		radio->param.antenna = ant_mode;
 	}
 
 	LEAVE();

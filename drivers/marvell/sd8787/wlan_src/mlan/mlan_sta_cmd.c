@@ -621,6 +621,7 @@ wlan_cmd_mac_multicast_adr(IN pmlan_private pmpriv,
  */
 static mlan_status
 wlan_cmd_802_11_deauthenticate(IN pmlan_private pmpriv,
+			       IN t_u16 cmd_no,
 			       IN HostCmd_DS_COMMAND * cmd,
 			       IN t_void * pdata_buf)
 {
@@ -628,7 +629,7 @@ wlan_cmd_802_11_deauthenticate(IN pmlan_private pmpriv,
 
 	ENTER();
 
-	cmd->command = wlan_cpu_to_le16(HostCmd_CMD_802_11_DEAUTHENTICATE);
+	cmd->command = wlan_cpu_to_le16(cmd_no);
 	cmd->size =
 		wlan_cpu_to_le16(sizeof(HostCmd_DS_802_11_DEAUTHENTICATE) +
 				 S_DS_GEN);
@@ -636,8 +637,12 @@ wlan_cmd_802_11_deauthenticate(IN pmlan_private pmpriv,
 	/* Set AP MAC address */
 	memcpy(pmpriv->adapter, pdeauth->mac_addr, (t_u8 *) pdata_buf,
 	       MLAN_MAC_ADDR_LENGTH);
-
-	PRINTM(MCMND, "Deauth: " MACSTR "\n", MAC2STR(pdeauth->mac_addr));
+	if (cmd_no == HostCmd_CMD_802_11_DEAUTHENTICATE)
+		PRINTM(MCMND, "Deauth: " MACSTR "\n",
+		       MAC2STR(pdeauth->mac_addr));
+	else
+		PRINTM(MCMND, "Disassociate: " MACSTR "\n",
+		       MAC2STR(pdeauth->mac_addr));
 
 	if (pmpriv->adapter->state_11h.recvd_chanswann_event) {
 /** Reason code 36 = Requested from peer station as it is leaving the BSS */
@@ -1708,7 +1713,8 @@ wlan_ops_sta_prepare_cmd(IN t_void * priv,
 		ret = wlan_cmd_802_11_associate(pmpriv, cmd_ptr, pdata_buf);
 		break;
 	case HostCmd_CMD_802_11_DEAUTHENTICATE:
-		ret = wlan_cmd_802_11_deauthenticate(pmpriv, cmd_ptr,
+	case HostCmd_CMD_802_11_DISASSOCIATE:
+		ret = wlan_cmd_802_11_deauthenticate(pmpriv, cmd_no, cmd_ptr,
 						     pdata_buf);
 		break;
 	case HostCmd_CMD_802_11_AD_HOC_START:
@@ -1824,10 +1830,6 @@ wlan_ops_sta_prepare_cmd(IN t_void * priv,
 		break;
 	case HostCmd_CMD_11N_CFG:
 		ret = wlan_cmd_11n_cfg(pmpriv, cmd_ptr, cmd_action, pdata_buf);
-		break;
-	case HostCmd_CMD_TX_BF_CFG:
-		ret = wlan_cmd_tx_bf_cfg(pmpriv, cmd_ptr, cmd_action,
-					 pdata_buf);
 		break;
 	case HostCmd_CMD_WMM_GET_STATUS:
 		PRINTM(MINFO, "WMM: WMM_GET_STATUS cmd sent\n");

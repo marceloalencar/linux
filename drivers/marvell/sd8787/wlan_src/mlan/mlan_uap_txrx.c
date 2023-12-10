@@ -84,9 +84,8 @@ wlan_upload_uap_rx_packet(pmlan_adapter pmadapter, pmlan_buffer pmbuf)
 		pmbuf->status_code = MLAN_ERROR_PKT_INVALID;
 	}
 
-	if (ret != MLAN_STATUS_PENDING) {
+	if (ret != MLAN_STATUS_PENDING)
 		wlan_free_mlan_buffer(pmadapter, pmbuf);
-	}
 	LEAVE();
 
 	return ret;
@@ -593,9 +592,8 @@ upload:
 		pmbuf->status_code = MLAN_ERROR_PKT_INVALID;
 	}
 
-	if (ret != MLAN_STATUS_PENDING) {
+	if (ret != MLAN_STATUS_PENDING)
 		wlan_free_mlan_buffer(pmadapter, pmbuf);
-	}
 done:
 	LEAVE();
 	return ret;

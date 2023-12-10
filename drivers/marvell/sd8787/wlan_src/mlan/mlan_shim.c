@@ -233,8 +233,6 @@ mlan_register(IN pmlan_device pmdevice, OUT t_void ** ppmlan_adapter)
 	/* Save pmoal_handle */
 	pmadapter->pmoal_handle = pmdevice->pmoal_handle;
 
-	pmadapter->feature_control = pmdevice->feature_control;
-
 	if ((pmdevice->int_mode == INT_MODE_GPIO) && (pmdevice->gpio_pin == 0)) {
 		PRINTM(MERROR, "SDIO_GPIO_INT_CONFIG: Invalid GPIO Pin\n");
 		ret = MLAN_STATUS_FAILURE;
@@ -273,10 +271,10 @@ mlan_register(IN pmlan_device pmdevice, OUT t_void ** ppmlan_adapter)
 #else
 	pmadapter->init_para.cfg_11d = 0;
 #endif
-	if (IS_DFS_SUPPORT(pmadapter->feature_control))
-		pmadapter->init_para.dfs_master_radar_det_en =
-			DFS_MASTER_RADAR_DETECT_EN;
+	pmadapter->init_para.dfs_master_radar_det_en =
+		DFS_MASTER_RADAR_DETECT_EN;
 	pmadapter->init_para.dfs_slave_radar_det_en = DFS_SLAVE_RADAR_DETECT_EN;
+	pmadapter->init_para.fw_crc_check = pmdevice->fw_crc_check;
 	pmadapter->rx_work_flag = pmdevice->rx_work;
 
 	pmadapter->priv_num = 0;
@@ -640,9 +638,8 @@ mlan_shutdown_fw(IN t_void * pmlan_adapter)
 
 	/* Clean up priv structures */
 	for (i = 0; i < pmadapter->priv_num; i++) {
-		if (pmadapter->priv[i]) {
+		if (pmadapter->priv[i])
 			wlan_free_priv(pmadapter->priv[i]);
-		}
 	}
 
 	pcb = &pmadapter->callbacks;
@@ -781,6 +778,11 @@ process_start:
 		     pmadapter->callbacks.moal_spin_unlock) > HIGH_RX_PENDING) {
 			PRINTM(MEVENT, "Pause\n");
 			pmadapter->delay_task_flag = MTRUE;
+			if (!pmadapter->mlan_rx_processing)
+				wlan_recv_event(wlan_get_priv
+						(pmadapter, MLAN_BSS_ROLE_ANY),
+						MLAN_EVENT_ID_DRV_DEFER_RX_WORK,
+						MNULL);
 			break;
 		}
 		/* Handle pending SDIO interrupts if any */

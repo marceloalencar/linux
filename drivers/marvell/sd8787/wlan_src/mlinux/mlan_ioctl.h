@@ -110,6 +110,7 @@ enum _mlan_ioctl_req_id {
 	MLAN_OID_SEC_CFG_ESUPP_MODE = 0x00060007,
 	MLAN_OID_SEC_CFG_WAPI_ENABLED = 0x00060009,
 	MLAN_OID_SEC_CFG_PORT_CTRL_ENABLED = 0x0006000A,
+	MLAN_OID_SEC_QUERY_KEY = 0x0006000C,
 
 	/* Rate Group */
 	MLAN_IOCTL_RATE = 0x00070000,
@@ -163,8 +164,6 @@ enum _mlan_ioctl_req_id {
 	MLAN_OID_11N_CFG_AMSDU_AGGR_CTRL = 0x000C0007,
 	MLAN_OID_11N_CFG_SUPPORTED_MCS_SET = 0x000C0008,
 	MLAN_OID_11N_CFG_TX_BF_CAP = 0x000C0009,
-	MLAN_OID_11N_CFG_TX_BF_CFG = 0x000C000A,
-	MLAN_OID_11N_CFG_STREAM_CFG = 0x000C000B,
 	MLAN_OID_11N_CFG_DELBA = 0x000C000C,
 	MLAN_OID_11N_CFG_REJECT_ADDBA_REQ = 0x000C000D,
 
@@ -220,6 +219,7 @@ enum _mlan_ioctl_req_id {
 #ifdef DEBUG_LEVEL1
 	MLAN_OID_MISC_DRVDBG = 0x0020001B,
 #endif
+	MLAN_OID_MISC_HOTSPOT_CFG = 0x0020001C,
 	MLAN_OID_MISC_OTP_USER_DATA = 0x0020001D,
 	MLAN_OID_MISC_TXCONTROL = 0x00200020,
 #ifdef STA_SUPPORT
@@ -976,14 +976,6 @@ typedef struct _mlan_ds_band_cfg {
 	t_u32 fw_bands;
 } mlan_ds_band_cfg;
 
-/** Type definition of mlan_ds_ant_cfg for MLAN_OID_ANT_CFG */
-typedef struct _mlan_ds_ant_cfg {
-    /** Tx antenna mode */
-	t_u32 tx_antenna;
-    /** Rx antenna mode */
-	t_u32 rx_antenna;
-} mlan_ds_ant_cfg, *pmlan_ds_ant_cfg;
-
 #ifdef WIFI_DIRECT_SUPPORT
 /** Type definition of mlan_ds_remain_chan for MLAN_OID_REMAIN_CHAN_CFG */
 typedef struct _mlan_ds_remain_chan {
@@ -1010,8 +1002,6 @@ typedef struct _mlan_ds_radio_cfg {
 		t_u32 radio_on_off;
 	/** Band info for MLAN_OID_BAND_CFG */
 		mlan_ds_band_cfg band_cfg;
-	/** Antenna info for MLAN_OID_ANT_CFG */
-		mlan_ds_ant_cfg ant_cfg;
 	/** Antenna info for MLAN_OID_ANT_CFG */
 		t_u32 antenna;
 #ifdef WIFI_DIRECT_SUPPORT
@@ -1210,6 +1200,8 @@ typedef struct _mlan_fw_info {
 	t_u32 fw_ver;
     /** MAC address */
 	mlan_802_11_mac_addr mac_addr;
+    /** 802.11n device capabilities */
+	t_u32 hw_dot_11n_dev_cap;
     /** Device support for MIMO abstraction of MCSs */
 	t_u8 hw_dev_mcs_support;
 	/** fw supported band */
@@ -1318,6 +1310,9 @@ typedef struct {
 /** sdio mp debug number */
 #define SDIO_MP_DBG_NUM                  6
 #endif
+
+/** Maximum size of IEEE Information Elements */
+#define IEEE_MAX_IE_SIZE      256
 
 /** mlan_debug_info data structure for MLAN_OID_GET_DEBUG_INFO */
 typedef struct _mlan_debug_info {
@@ -1483,6 +1478,8 @@ typedef struct _mlan_debug_info {
 	t_u32 mlan_processing;
     /** mlan_rx_processing */
 	t_u32 mlan_rx_processing;
+    /** rx pkts queued */
+	t_u32 rx_pkts_queued;
     /** mlan_adapter pointer */
 	t_void *mlan_adapter;
     /** mlan_adapter_size */
@@ -1860,13 +1857,13 @@ typedef struct _mlan_ds_power_cfg {
 #define HOST_SLEEP_COND_IPV6_PACKET     MBIT(31)
 
 /** Host sleep config conditions: Default */
-#define HOST_SLEEP_DEF_COND     (HOST_SLEEP_COND_BROADCAST_DATA | HOST_SLEEP_COND_UNICAST_DATA | HOST_SLEEP_COND_MAC_EVENT)
+#define HOST_SLEEP_DEF_COND     (HOST_SLEEP_COND_BROADCAST_DATA | HOST_SLEEP_COND_UNICAST_DATA | HOST_SLEEP_COND_MAC_EVENT | HOST_SLEEP_COND_IPV6_PACKET)
 /** Host sleep config GPIO : Default */
-#define HOST_SLEEP_DEF_GPIO     0x10
+#define HOST_SLEEP_DEF_GPIO     0xff
 /** Host sleep config gap : Default */
-#define HOST_SLEEP_DEF_GAP      100
+#define HOST_SLEEP_DEF_GAP      200
 /** Host sleep config min wake holdoff */
-#define HOST_SLEEP_DEF_WAKE_HOLDOFF 200;
+#define HOST_SLEEP_DEF_WAKE_HOLDOFF 0;
 
 /** Type definition of mlan_ds_hs_cfg for MLAN_OID_PM_CFG_HS_CFG */
 typedef struct _mlan_ds_hs_cfg {
@@ -2319,10 +2316,6 @@ typedef struct _mlan_ds_wps_cfg {
 /** Maximum MCS */
 #define NUM_MCS_FIELD      16
 
-/** Supported stream modes */
-#define HT_STREAM_MODE_1X1   0x11
-#define HT_STREAM_MODE_2X2   0x22
-
 /* Both 2.4G and 5G band selected */
 #define BAND_SELECT_BOTH    0
 /* Band 2.4G selected */
@@ -2363,97 +2356,6 @@ typedef struct _mlan_ds_11n_tx_cfg {
     /** Band selection */
 	t_u32 misc_cfg;
 } mlan_ds_11n_tx_cfg, *pmlan_ds_11n_tx_cfg;
-
-/** BF Global Configuration */
-#define BF_GLOBAL_CONFIGURATION     0x00
-/** Performs NDP sounding for PEER specified */
-#define TRIGGER_SOUNDING_FOR_PEER   0x01
-/** TX BF interval for channel sounding */
-#define SET_GET_BF_PERIODICITY      0x02
-/** Tell FW not to perform any sounding for peer */
-#define TX_BF_FOR_PEER_ENBL         0x03
-/** TX BF SNR threshold for peer */
-#define SET_SNR_THR_PEER            0x04
-
-/* Maximum number of peer MAC and status/SNR tuples */
-#define MAX_PEER_MAC_TUPLES         10
-
-/** Any new subcommand structure should be declare here */
-
-/** bf global cfg args */
-typedef struct _mlan_bf_global_cfg_args {
-    /** Global enable/disable bf */
-	t_u8 bf_enbl;
-    /** Global enable/disable sounding */
-	t_u8 sounding_enbl;
-    /** FB Type */
-	t_u8 fb_type;
-    /** SNR Threshold */
-	t_u8 snr_threshold;
-    /** Sounding interval in milliseconds */
-	t_u16 sounding_interval;
-    /** BF mode */
-	t_u8 bf_mode;
-    /** Reserved */
-	t_u8 reserved;
-} mlan_bf_global_cfg_args;
-
-/** trigger sounding args */
-typedef struct _mlan_trigger_sound_args {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** Status */
-	t_u8 status;
-} mlan_trigger_sound_args;
-
-/** bf periodicity args */
-typedef struct _mlan_bf_periodicity_args {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** Current Tx BF Interval in milliseconds */
-	t_u16 interval;
-    /** Status */
-	t_u8 status;
-} mlan_bf_periodicity_args;
-
-/** tx bf peer args */
-typedef struct _mlan_tx_bf_peer_args {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** Reserved */
-	t_u16 reserved;
-    /** Enable/Disable Beamforming */
-	t_u8 bf_enbl;
-    /** Enable/Disable sounding */
-	t_u8 sounding_enbl;
-    /** FB Type */
-	t_u8 fb_type;
-} mlan_tx_bf_peer_args;
-
-/** SNR threshold args */
-typedef struct _mlan_snr_thr_args {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** SNR for peer */
-	t_u8 snr;
-} mlan_snr_thr_args;
-
-/** Type definition of mlan_ds_11n_tx_bf_cfg for MLAN_OID_11N_CFG_TX_BF_CFG */
-typedef struct _mlan_ds_11n_tx_bf_cfg {
-    /** BF Action */
-	t_u16 bf_action;
-    /** Action */
-	t_u16 action;
-    /** Number of peers */
-	t_u32 no_of_peers;
-	union {
-		mlan_bf_global_cfg_args bf_global_cfg;
-		mlan_trigger_sound_args bf_sound[MAX_PEER_MAC_TUPLES];
-		mlan_bf_periodicity_args bf_periodicity[MAX_PEER_MAC_TUPLES];
-		mlan_tx_bf_peer_args tx_bf_peer[MAX_PEER_MAC_TUPLES];
-		mlan_snr_thr_args bf_snr[MAX_PEER_MAC_TUPLES];
-	} body;
-} mlan_ds_11n_tx_bf_cfg, *pmlan_ds_11n_tx_bf_cfg;
 
 /** Type definition of mlan_ds_11n_amsdu_aggr_ctrl for
  * MLAN_OID_11N_AMSDU_AGGR_CTRL*/
@@ -2522,10 +2424,6 @@ typedef struct _mlan_ds_11n_cfg {
 		t_u8 supported_mcs_set[NUM_MCS_FIELD];
 	/** Transmit Beamforming Capabilities field */
 		t_u32 tx_bf_cap;
-	/** Transmit Beamforming configuration */
-		mlan_ds_11n_tx_bf_cfg tx_bf;
-	/** HT stream configuration */
-		t_u32 stream_cfg;
 	/** DelBA for MLAN_OID_11N_CFG_DELBA */
 		mlan_ds_11n_delba del_ba;
 	/** Reject Addba Req for MLAN_OID_11N_CFG_REJECT_ADDBA_REQ */
@@ -2535,9 +2433,6 @@ typedef struct _mlan_ds_11n_cfg {
 
 /** Country code length */
 #define COUNTRY_CODE_LEN                        3
-
-/** Maximum size of IEEE Information Elements */
-#define IEEE_MAX_IE_SIZE      256
 
 /*-----------------------------------------------------------------*/
 /** 802.11d Configuration Group */
@@ -3031,6 +2926,8 @@ typedef struct _mlan_ds_misc_cfg {
 	/** Driver debug bit masks */
 		t_u32 drvdbg;
 #endif
+	/** Hotspot config param set */
+		t_u32 hotspot_cfg;
 #ifdef STA_SUPPORT
 		t_u8 ext_cap[8];
 #endif

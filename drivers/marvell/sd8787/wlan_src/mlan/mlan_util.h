@@ -121,9 +121,8 @@ util_peek_list(t_void * pmoal_handle,
 
 	if (moal_spin_lock)
 		moal_spin_lock(pmoal_handle, phead->plock);
-	if (phead->pnext != (pmlan_linked_list) phead) {
+	if (phead->pnext != (pmlan_linked_list) phead)
 		pnode = phead->pnext;
-	}
 	if (moal_spin_unlock)
 		moal_spin_unlock(pmoal_handle, phead->plock);
 	return pnode;
@@ -248,11 +247,10 @@ util_dequeue_list(t_void * pmoal_handle,
 	if (moal_spin_lock)
 		moal_spin_lock(pmoal_handle, phead->plock);
 	pnode = phead->pnext;
-	if (pnode && (pnode != (pmlan_linked_list) phead)) {
+	if (pnode && (pnode != (pmlan_linked_list) phead))
 		util_unlink_list(pmoal_handle, phead, pnode, 0, 0);
-	} else {
+	else
 		pnode = 0;
-	}
 	if (moal_spin_unlock)
 		moal_spin_unlock(pmoal_handle, phead->plock);
 	return pnode;

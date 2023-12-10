@@ -1283,6 +1283,8 @@ typedef MLAN_PACK_START struct {
 	t_u8 snr_threshold;
     /** repeat count */
 	t_u16 repeat_count;
+    /** start later flag */
+	t_u16 start_later;
     /** SSID filter list used in the to limit the scan results */
 	wlan_user_scan_ssid ssid_list[MRVDRV_MAX_SSID_LIST_LENGTH];
     /** Variable number (fixed maximum) of channels to scan up */
@@ -1408,6 +1410,10 @@ typedef struct _BSSDescriptor_t {
     /** WAPI IE offset in the beacon buffer */
 	t_u16 wapi_offset;
 #endif
+	/* Hotspot 2.0 OSEN AKM IE */
+	IEEEtypes_Generic_t *posen_ie;
+    /** osen IE offset in the beacon buffer */
+	t_u16 osen_offset;
 
     /** Pointer to the returned scan response */
 	t_u8 *pbeacon_buf;

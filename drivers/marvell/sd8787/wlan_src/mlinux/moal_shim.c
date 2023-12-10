@@ -82,7 +82,7 @@ moal_malloc(IN t_void * pmoal_handle,
 	*ppbuf = kmalloc(size, mem_flag);
 	if (*ppbuf == NULL) {
 		PRINTM(MERROR, "%s: allocate memory (%d bytes) failed!\n",
-		       __FUNCTION__, (int)size);
+		       __func__, (int)size);
 		return MLAN_STATUS_FAILURE;
 	}
 	atomic_inc(&handle->malloc_count);
@@ -126,7 +126,7 @@ moal_vmalloc(IN t_void * pmoal_handle, IN t_u32 size, OUT t_u8 ** ppbuf)
 
 	*ppbuf = vmalloc(size);
 	if (*ppbuf == NULL) {
-		PRINTM(MERROR, "%s: vmalloc (%d bytes) failed!", __FUNCTION__,
+		PRINTM(MERROR, "%s: vmalloc (%d bytes) failed!", __func__,
 		       (int)size);
 		return MLAN_STATUS_FAILURE;
 	}
@@ -412,10 +412,9 @@ moal_free_lock(IN t_void * pmoal_handle, IN t_void * plock)
 	moal_handle *handle = (moal_handle *) pmoal_handle;
 	moal_lock *mlock = plock;
 
-	if (mlock) {
-		kfree(mlock);
+	kfree(mlock);
+	if (mlock)
 		atomic_dec(&handle->lock_count);
-	}
 
 	return MLAN_STATUS_SUCCESS;
 }
@@ -648,7 +647,6 @@ moal_send_packet_complete(IN t_void * pmoal_handle,
 	moal_handle *handle = (moal_handle *) pmoal_handle;
 	struct sk_buff *skb = NULL;
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 29)
-	t_u32 tid = 0;
 	t_u32 index = 0;
 #endif
 
@@ -672,11 +670,7 @@ moal_send_packet_complete(IN t_void * pmoal_handle,
 					priv->stats.tx_errors++;
 				}
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 29)
-				tid = pmbuf->priority;
-				index = mlan_select_wmm_queue(priv->phandle->
-							      pmlan_adapter,
-							      priv->bss_index,
-							      tid);
+				index = skb_get_queue_mapping(skb);
 				atomic_dec(&handle->tx_pending);
 				if (atomic_dec_return
 				    (&priv->wmm_tx_pending[index]) <
@@ -830,12 +824,12 @@ moal_recv_packet(IN t_void * pmoal_handle, IN pmlan_buffer pmbuf)
 				pmbuf->data_offset = pmbuf->data_len = 0;
 			} else {
 				PRINTM(MERROR, "%s without skb attach!!!\n",
-				       __FUNCTION__);
+				       __func__);
 				skb = dev_alloc_skb(pmbuf->data_len +
 						    MLAN_NET_IP_ALIGN);
 				if (!skb) {
 					PRINTM(MERROR, "%s fail to alloc skb\n",
-					       __FUNCTION__);
+					       __func__);
 					status = MLAN_STATUS_FAILURE;
 					priv->stats.rx_dropped++;
 					goto done;
@@ -895,15 +889,16 @@ moal_recv_event(IN t_void * pmoal_handle, IN pmlan_event pmevent)
 
 	ENTER();
 
-	if (pmevent->event_id != MLAN_EVENT_ID_DRV_DEFER_RX_WORK)
+	if ((pmevent->event_id != MLAN_EVENT_ID_DRV_DEFER_RX_WORK) &&
+	    (pmevent->event_id != MLAN_EVENT_ID_DRV_DEFER_HANDLING))
 		PRINTM(MEVENT, "event id:0x%x\n", pmevent->event_id);
 	priv = woal_bss_index_to_priv(pmoal_handle, pmevent->bss_index);
 	if (priv == NULL) {
-		PRINTM(MERROR, "%s: priv is null\n", __FUNCTION__);
+		PRINTM(MERROR, "%s: priv is null\n", __func__);
 		goto done;
 	}
 	if (priv->netdev == NULL) {
-		PRINTM(MERROR, "%s: netdev is null\n", __FUNCTION__);
+		PRINTM(MERROR, "%s: netdev is null\n", __func__);
 		goto done;
 	}
 	switch (pmevent->event_id) {
@@ -1737,6 +1732,9 @@ moal_recv_event(IN t_void * pmoal_handle, IN pmlan_event pmevent)
 							sizeof(pmevent->
 							       event_id) -
 							MLAN_MAC_ADDR_LENGTH,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 12, 0)
+							0,
+#endif
 							GFP_ATOMIC);
 #else
 				cfg80211_rx_mgmt(priv->netdev, freq,
@@ -1793,8 +1791,8 @@ moal_recv_event(IN t_void * pmoal_handle, IN pmlan_event pmevent)
 				/* Clear flag */
 				priv->phandle->delay_bss_start = MFALSE;
 
-				PRINTM(MMSG, "Now CAC measure period end. "
-				       "Execute delayed BSS Start command.\n");
+				PRINTM(MMSG,
+				       "Now CAC measure period end. Execute delayed BSS Start command.\n");
 
 				req = woal_alloc_mlan_ioctl_req(sizeof
 								(mlan_ds_bss));

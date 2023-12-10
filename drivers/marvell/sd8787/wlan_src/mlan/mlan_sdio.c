@@ -39,6 +39,18 @@ Change log:
 		Local Variables
 ********************************************************/
 
+/** FW header length for CRC check disable */
+#define FW_CRC_HEADER_RB2   28
+/** FW header for CRC check disable */
+t_u8 fw_crc_header_rb2[FW_CRC_HEADER_RB2] = { 0x05, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00,
+	0x0c, 0x00, 0x00, 0x00,
+	0x9d, 0x32, 0xbb, 0x11,
+	0x01, 0x00, 0x00, 0x7f,
+	0x00, 0x00, 0x00, 0x00,
+	0x67, 0xd6, 0xfc, 0x25
+};
+
 /********************************************************
 		Global Variables
 ********************************************************/
@@ -468,6 +480,12 @@ wlan_prog_fw_w_helper(IN pmlan_adapter pmadapter, IN pmlan_fw_image pmfw)
 	t_u16 len = 0;
 	t_u32 txlen = 0, tx_blocks = 0, tries = 0;
 	t_u32 i = 0;
+	t_u8 crc_buffer = 0;
+	t_u8 *header_crc_fw;
+	t_u8 header_crc_fw_len = 0;
+
+	header_crc_fw = fw_crc_header_rb2;
+	header_crc_fw_len = FW_CRC_HEADER_RB2;
 
 	ENTER();
 
@@ -493,6 +511,15 @@ wlan_prog_fw_w_helper(IN pmlan_adapter pmadapter, IN pmlan_fw_image pmfw)
 	/* Ensure 8-byte aligned firmware buffer */
 	fwbuf = (t_u8 *) ALIGN_ADDR(tmpfwbuf, DMA_ALIGNMENT);
 
+	if (!pmadapter->init_para.fw_crc_check) {
+		/* CRC check not required, use custom header first */
+
+		firmware = header_crc_fw;
+		firmwarelen = header_crc_fw_len;
+
+		crc_buffer = 1;
+	}
+
 	/* Perform firmware data transfer */
 	do {
 		/* The host polls for the DN_LD_CARD_RDY and CARD_IO_READY bits
@@ -507,9 +534,10 @@ wlan_prog_fw_w_helper(IN pmlan_adapter pmadapter, IN pmlan_fw_image pmfw)
 			goto done;
 		}
 
-		/* More data? */
-		if (firmwarelen && offset >= firmwarelen)
-			break;
+		if (!crc_buffer)
+			/* More data? */
+			if (firmwarelen && offset >= firmwarelen)
+				break;
 
 		for (tries = 0; tries < MAX_POLL_TRIES; tries++) {
 			ret = pcb->moal_read_reg(pmadapter->pmoal_handle,
@@ -571,9 +599,8 @@ wlan_prog_fw_w_helper(IN pmlan_adapter pmadapter, IN pmlan_fw_image pmfw)
 			i = 0;
 
 			/* Set blocksize to transfer - checking for last block */
-			if (firmwarelen && firmwarelen - offset < txlen) {
+			if (firmwarelen && firmwarelen - offset < txlen)
 				txlen = firmwarelen - offset;
-			}
 			PRINTM(MINFO, ".");
 
 			tx_blocks =
@@ -612,6 +639,14 @@ wlan_prog_fw_w_helper(IN pmlan_adapter pmadapter, IN pmlan_fw_image pmfw)
 		}
 
 		offset += txlen;
+		if (crc_buffer && offset >= header_crc_fw_len) {
+			/* Custom header download complete, restore original FW
+			 */
+			offset = 0;
+			firmware = pmfw->pfw_buf;
+			firmwarelen = pmfw->fw_len;
+			crc_buffer = 0;
+		}
 	} while (MTRUE);
 
 	PRINTM(MMSG, "Wlan: FW download over, firmwarelen=%d downloaded %d\n",
@@ -656,7 +691,7 @@ static mlan_status
 wlan_decode_rx_packet(mlan_adapter * pmadapter, mlan_buffer * pmbuf,
 		      t_u32 upld_typ)
 {
-	t_u8 *cmdBuf;
+	t_u8 *cmd_buf;
 	t_u32 event;
 
 	ENTER();
@@ -690,7 +725,7 @@ wlan_decode_rx_packet(mlan_adapter * pmadapter, mlan_buffer * pmbuf,
 		PRINTM(MINFO, "--- Rx: Cmd Response ---\n");
 		/* take care of curr_cmd = NULL case */
 		if (!pmadapter->curr_cmd) {
-			cmdBuf = pmadapter->upld_buf;
+			cmd_buf = pmadapter->upld_buf;
 			if (pmadapter->ps_state == PS_STATE_SLEEP_CFM) {
 				wlan_process_sleep_confirm_resp(pmadapter,
 								pmbuf->pbuf +
@@ -702,7 +737,7 @@ wlan_decode_rx_packet(mlan_adapter * pmadapter, mlan_buffer * pmbuf,
 								INTF_HEADER_LEN);
 			}
 			pmadapter->upld_len -= INTF_HEADER_LEN;
-			memcpy(pmadapter, cmdBuf,
+			memcpy(pmadapter, cmd_buf,
 			       pmbuf->pbuf + pmbuf->data_offset +
 			       INTF_HEADER_LEN, MIN(MRVDRV_SIZE_OF_CMD_BUFFER,
 						    pmadapter->upld_len -
@@ -1347,12 +1382,6 @@ wlan_interrupt(pmlan_adapter pmadapter)
 	t_u32 sdio_ireg = 0;
 
 	ENTER();
-	if (pmadapter->hs_activated == MTRUE &&
-	    pmadapter->pm_wakeup_card_req && !pmadapter->pm_wakeup_fw_try) {
-		PRINTM(MINTR, "Recv INTR in hs_actived, Wake up card first\n");
-		wlan_pm_wakeup_card(pmadapter);
-		pmadapter->pm_wakeup_fw_try = MTRUE;
-	}
 	memset(pmadapter, &mbuf, 0, sizeof(mlan_buffer));
 	mbuf.pbuf = pmadapter->mp_regs;
 	mbuf.data_len = MAX_MP_REGS;
@@ -1751,9 +1780,8 @@ wlan_alloc_sdio_mpa_buffers(IN mlan_adapter * pmadapter,
 	pmadapter->mpa_rx.buf_size = mpa_rx_buf_size;
 #endif /* SDIO_MULTI_PORT_RX_AGGR */
 error:
-	if (ret != MLAN_STATUS_SUCCESS) {
+	if (ret != MLAN_STATUS_SUCCESS)
 		wlan_free_sdio_mpa_buffers(pmadapter);
-	}
 
 	LEAVE();
 	return ret;

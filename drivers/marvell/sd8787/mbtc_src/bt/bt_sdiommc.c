@@ -35,19 +35,43 @@ static char *fw_name;
 /** request firmware nowait */
 static int req_fw_nowait;
 static int multi_fn = BIT(2);
+/** FW header length for CRC check disable - w8787 */
+#define FW_CRC_HEADER_RB   24
+/** FW header for CRC check disable */
+u8 fw_crc_header_rb[FW_CRC_HEADER_RB] =
+	{ 0x01, 0x00, 0x00, 0x00, 0x04, 0xfd, 0x00, 0x04,
+	0x08, 0x00, 0x00, 0x00, 0x26, 0x52, 0x2a, 0x7b,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+#define FW_CRC_HEADER_RB2   28
+/** FW header for CRC check disable - w8777 */
+u8 fw_crc_header_rb2[FW_CRC_HEADER_RB2] = { 0x05, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00,
+	0x9d, 0x32, 0xbb, 0x11, 0x01, 0x00, 0x00, 0x7f,
+	0x00, 0x00, 0x00, 0x00, 0x67, 0xd6, 0xfc, 0x25
+};
+
 /** Default firmware name */
-#define DEFAULT_FW_NAME "mrvl/sd8797_uapsta.bin"
+#define DEFAULT_FW_NAME "mrvl/sd8777_uapsta.bin"
+/** Default firmware name */
+#define DEFAULT_FW_NAME_8787 "mrvl/sd8787_uapsta.bin"
 
 /** Function number 2 */
 #define FN2			2
-/** Device ID for SD8797 FN2 */
-#define SD_DEVICE_ID_8797_BT_FN2    0x912A
-/** Device ID for SD8797 FN3 */
-#define SD_DEVICE_ID_8797_BT_FN3    0x912B
+/** Device ID for SD8777 FN2 */
+#define SD_DEVICE_ID_8777_BT_FN2    0x9132
+/** Device ID for SD8777 FN3 */
+#define SD_DEVICE_ID_8777_BT_FN3    0x9133
+/** Device ID for SD8787 FN2 */
+#define SD_DEVICE_ID_8787_BT_FN2    0x911A
+/** Device ID for SD8787 FN3 */
+#define SD_DEVICE_ID_8787_BT_FN3    0x911B
 
 /** Array of SDIO device ids when multi_fn=0x12 */
 static const struct sdio_device_id bt_ids[] = {
-	{SDIO_DEVICE(MARVELL_VENDOR_ID, SD_DEVICE_ID_8797_BT_FN2)},
+	{SDIO_DEVICE(MARVELL_VENDOR_ID, SD_DEVICE_ID_8777_BT_FN2)},
+	{SDIO_DEVICE(MARVELL_VENDOR_ID, SD_DEVICE_ID_8787_BT_FN2)},
 	{}
 };
 
@@ -432,19 +456,25 @@ sd_init_fw_dpc(bt_private * priv)
 	int tx_blocks = 0;
 	int i = 0;
 	int tries = 0;
-#ifdef FW_DOWNLOAD_SPEED
-	u32 tv1, tv2;
-#endif
+	u8 crc_buffer = 0;
+	u8 *header_crc_fw = NULL;
+	u8 header_crc_fw_len = 0;
+
+
+	if (priv->card_type == CARD_TYPE_SD8787) {
+		header_crc_fw = fw_crc_header_rb;
+		header_crc_fw_len = FW_CRC_HEADER_RB;
+	}
+	else if (priv->card_type == CARD_TYPE_SD8777) {
+		header_crc_fw = fw_crc_header_rb2;
+		header_crc_fw_len = FW_CRC_HEADER_RB2;
+	}
 
 	ENTER();
 	firmware = (u8 *) priv->firmware->data;
 	firmwarelen = priv->firmware->size;
 
 	PRINTM(INFO, "BT: Downloading FW image (%d bytes)\n", firmwarelen);
-
-#ifdef FW_DOWNLOAD_SPEED
-	tv1 = get_utimeofday();
-#endif
 
 	tmpfwbufsz = BT_UPLD_SIZE + DMA_ALIGNMENT;
 	tmpfwbuf = kmalloc(tmpfwbufsz, GFP_KERNEL);
@@ -458,6 +488,13 @@ sd_init_fw_dpc(bt_private * priv)
 	/* Ensure aligned firmware buffer */
 	fwbuf = (u8 *) ALIGN_ADDR(tmpfwbuf, DMA_ALIGNMENT);
 
+	if (!(priv->fw_crc_check)) {
+		/* CRC check not required, use custom header first */
+		firmware = header_crc_fw;
+		firmwarelen = header_crc_fw_len;
+		crc_buffer = 1;
+	}
+
 	/* Perform firmware data transfer */
 	offset = 0;
 	do {
@@ -470,9 +507,10 @@ sd_init_fw_dpc(bt_private * priv)
 			       offset);
 			goto done;
 		}
-		/* More data? */
-		if (offset >= firmwarelen)
-			break;
+		if (!crc_buffer)
+			/* More data? */
+			if (offset >= firmwarelen)
+				break;
 
 		for (tries = 0; tries < MAX_POLL_TRIES; tries++) {
 			base0 = sdio_readb(card->func,
@@ -560,24 +598,23 @@ sd_init_fw_dpc(bt_private * priv)
 		}
 
 		offset += txlen;
+		if (crc_buffer) {
+			if (offset >= header_crc_fw_len) {
+				/* Custom header download complete, restore
+				   original FW */
+				offset = 0;
+				firmware = (u8 *) priv->firmware->data;
+				firmwarelen = priv->firmware->size;
+				crc_buffer = 0;
+			}
+		}
 	} while (TRUE);
 
 	PRINTM(INFO, "\nBT: FW download over, size %d bytes\n", offset);
 
 	ret = BT_STATUS_SUCCESS;
 done:
-#ifdef FW_DOWNLOAD_SPEED
-	tv2 = get_utimeofday();
-	PRINTM(INFO, "FW: %d.%03d.%03d ", tv1 / 1000000,
-	       (tv1 % 1000000) / 1000, tv1 % 1000);
-	PRINTM(INFO, " -> %d.%03d.%03d ", tv2 / 1000000,
-	       (tv2 % 1000000) / 1000, tv2 % 1000);
-	tv2 -= tv1;
-	PRINTM(INFO, " == %d.%03d.%03d\n", tv2 / 1000000,
-	       (tv2 % 1000000) / 1000, tv2 % 1000);
-#endif
-	if (tmpfwbuf)
-		kfree(tmpfwbuf);
+	kfree(tmpfwbuf);
 	LEAVE();
 	return ret;
 }
@@ -682,9 +719,8 @@ done:
 	/* Stop the thread servicing the interrupts */
 	priv->adapter->SurpriseRemoved = TRUE;
 	wake_up_interruptible(&priv->MainThread.waitQ);
-	while (priv->MainThread.pid) {
+	while (priv->MainThread.pid)
 		os_sched_timeout(1);
-	}
 	if (m_dev_bt->dev_pointer) {
 		if (m_dev_bt->spec_type == IANYWHERE_SPEC)
 			free_m_dev(m_dev_bt);
@@ -733,6 +769,12 @@ sd_download_firmware_w_helper(bt_private * priv)
 	ENTER();
 
 	cur_fw_name = fw_name;
+	if (fw_name == NULL) {
+		if (priv->card_type == CARD_TYPE_SD8787)
+			cur_fw_name = DEFAULT_FW_NAME_8787;
+		else
+			cur_fw_name = DEFAULT_FW_NAME;
+	}
 
 	if (req_fw_nowait) {
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 32)
@@ -1073,7 +1115,7 @@ sd_interrupt(struct sdio_func *func)
 	if (!card || !card->priv) {
 		PRINTM(INFO,
 		       "BT: %s: sbi_interrupt(%p) card or priv is NULL, card=%p\n",
-		       __FUNCTION__, func, card);
+		       __func__, func, card);
 		LEAVE();
 		return;
 	}
@@ -1093,6 +1135,15 @@ sd_interrupt(struct sdio_func *func)
 		PRINTM(INTR, "BT: INT %s: sdio_ireg = 0x%x\n", m_dev->name,
 		       ireg);
 		priv->adapter->irq_recv = ireg;
+		sdio_writeb(card->func,
+			    ~(ireg) & (DN_LD_HOST_INT_STATUS |
+				       UP_LD_HOST_INT_STATUS),
+			    HOST_INTSTATUS_REG, &ret);
+		if (ret) {
+			PRINTM(WARN,
+			       "BT: sdio_write_ioreg: clear int status register failed\n");
+			goto done;
+		}
 	} else {
 		PRINTM(ERROR, "BT: ERR: ireg=0\n");
 	}
@@ -1359,8 +1410,6 @@ sbi_register_dev(bt_private * priv)
 	}
 	func = card->func;
 	priv->hotplug_device = &func->dev;
-	if (fw_name == NULL)
-		fw_name = DEFAULT_FW_NAME;
 
 	/* Initialize the private structure */
 	strncpy(priv->bt_dev.name, "bt_sdio0", sizeof(priv->bt_dev.name));
@@ -1375,8 +1424,7 @@ sbi_register_dev(bt_private * priv)
 	}
 	ret = sdio_set_block_size(card->func, SD_BLOCK_SIZE);
 	if (ret) {
-		PRINTM(FATAL, ": %s: cannot set SDIO block size\n",
-		       __FUNCTION__);
+		PRINTM(FATAL, ": %s: cannot set SDIO block size\n", __func__);
 		goto release_irq;
 	}
 
@@ -1760,6 +1808,27 @@ sbi_wakeup_firmware(bt_private * priv)
 
 	LEAVE();
 	return ret;
+}
+
+/** @brief This function updates the SDIO card types
+ *
+ *  @param priv     A Pointer to the bt_private structure
+ *  @param card     A Pointer to card
+ *
+ *  @return         N/A
+ */
+void
+sdio_update_card_type(bt_private * priv, void *card)
+{
+	struct sdio_mmc_card *cardp = (struct sdio_mmc_card *)card;
+
+	/* Update card type */
+	if (cardp->func->device == SD_DEVICE_ID_8777_BT_FN2 ||
+	    cardp->func->device == SD_DEVICE_ID_8777_BT_FN3)
+		priv->card_type = CARD_TYPE_SD8777;
+	else if (cardp->func->device == SD_DEVICE_ID_8787_BT_FN2 ||
+		 cardp->func->device == SD_DEVICE_ID_8787_BT_FN3)
+		priv->card_type = CARD_TYPE_SD8787;
 }
 
 module_param(fw_name, charp, 0);

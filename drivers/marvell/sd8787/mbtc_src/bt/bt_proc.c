@@ -233,23 +233,19 @@ parse_cmd52_string(const char __user * buffer, size_t len,
 
 	/* Get func */
 	pos = strsep(&string, " \t");
-	if (pos) {
+	if (pos)
 		*func = string_to_number(pos);
-	}
 
 	/* Get reg */
 	pos = strsep(&string, " \t");
-	if (pos) {
+	if (pos)
 		*reg = string_to_number(pos);
-	}
 
 	/* Get val (optional) */
 	pos = strsep(&string, " \t");
-	if (pos) {
+	if (pos)
 		*val = string_to_number(pos);
-	}
-	if (string)
-		kfree(string);
+	kfree(string);
 	LEAVE();
 	return ret;
 }

@@ -239,9 +239,8 @@ wlan_uap_bss_ioctl_reset(IN pmlan_adapter pmadapter,
 	/*
 	 * Reset any uap private parameters here
 	 */
-	for (i = 0; i < pmadapter->max_mgmt_ie_index; i++) {
+	for (i = 0; i < pmadapter->max_mgmt_ie_index; i++)
 		memset(pmadapter, &pmpriv->mgmt_ie[i], 0, sizeof(custom_ie));
-	}
 	pmpriv->add_ba_param.timeout = MLAN_DEFAULT_BLOCK_ACK_TIMEOUT;
 	pmpriv->add_ba_param.tx_win_size = MLAN_UAP_AMPDU_DEF_TXWINSIZE;
 	pmpriv->add_ba_param.rx_win_size = MLAN_UAP_AMPDU_DEF_RXWINSIZE;
@@ -1352,6 +1351,8 @@ wlan_ops_uap_ioctl(t_void * adapter, pmlan_ioctl_req pioctl_req)
 			pget_info->param.fw_info.fw_bands = pmadapter->fw_bands;
 			pget_info->param.fw_info.hw_dev_mcs_support =
 				pmadapter->hw_dev_mcs_support;
+			pget_info->param.fw_info.hw_dot_11n_dev_cap =
+				pmadapter->hw_dot_11n_dev_cap;
 			pget_info->param.fw_info.region_code =
 				pmadapter->region_code;
 		}
@@ -1401,16 +1402,13 @@ wlan_ops_uap_ioctl(t_void * adapter, pmlan_ioctl_req pioctl_req)
 		if (pm->sub_command == MLAN_OID_PM_CFG_DEEP_SLEEP)
 			status = wlan_uap_pm_ioctl_deepsleep(pmadapter,
 							     pioctl_req);
-		if (pm->sub_command == MLAN_OID_PM_CFG_HS_CFG) {
+		if (pm->sub_command == MLAN_OID_PM_CFG_HS_CFG)
 			status = wlan_pm_ioctl_hscfg(pmadapter, pioctl_req);
-		}
-		if (pm->sub_command == MLAN_OID_PM_HS_WAKEUP_REASON) {
+		if (pm->sub_command == MLAN_OID_PM_HS_WAKEUP_REASON)
 			status = wlan_get_hs_wakeup_reason(pmadapter,
 							   pioctl_req);
-		}
-		if (pm->sub_command == MLAN_OID_PM_INFO) {
+		if (pm->sub_command == MLAN_OID_PM_INFO)
 			status = wlan_get_pm_info(pmadapter, pioctl_req);
-		}
 		break;
 	case MLAN_IOCTL_SNMP_MIB:
 		snmp = (mlan_ds_snmp_mib *) pioctl_req->pbuf;
@@ -1457,9 +1455,6 @@ wlan_ops_uap_ioctl(t_void * adapter, pmlan_ioctl_req pioctl_req)
 			status = wlan_radio_ioctl_remain_chan_cfg(pmadapter,
 								  pioctl_req);
 #endif
-		if (radiocfg->sub_command == MLAN_OID_ANT_CFG)
-			status = wlan_radio_ioctl_ant_cfg(pmadapter,
-							  pioctl_req);
 		break;
 	case MLAN_IOCTL_RATE:
 		rate = (mlan_ds_rate *) pioctl_req->pbuf;

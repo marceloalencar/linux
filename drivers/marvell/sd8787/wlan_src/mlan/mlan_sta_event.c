@@ -52,9 +52,8 @@ wlan_handle_disconnect_event(pmlan_private pmpriv)
 {
 	ENTER();
 
-	if (pmpriv->media_connected == MTRUE) {
+	if (pmpriv->media_connected == MTRUE)
 		wlan_reset_connect_state(pmpriv, MTRUE);
-	}
 
 	LEAVE();
 }
@@ -121,6 +120,8 @@ wlan_reset_connect_state(pmlan_private priv, t_u8 drv_disconnect)
 	priv->wps.session_enable = MFALSE;
 	memset(priv->adapter, (t_u8 *) & priv->wps.wps_ie, 0x00,
 	       sizeof(priv->wps.wps_ie));
+	priv->sec_info.osen_enabled = MFALSE;
+	priv->osen_ie_len = 0;
 
 	priv->sec_info.encryption_mode = MLAN_ENCRYPTION_MODE_NONE;
 
@@ -685,13 +686,13 @@ wlan_ops_sta_process_event(IN t_void * priv)
 
 	case EVENT_SAD_REPORT:
 		{
-			t_u8 *pEvtDat =
+			t_u8 *pevt_dat =
 				pmbuf->pbuf + pmbuf->data_offset +
 				sizeof(t_u32);
 			PRINTM(MEVENT,
 			       "EVENT: Antenna Diversity %d  (%d, %d, %d, %d)\n",
-			       eventcause, pEvtDat[0] + 1, pEvtDat[1] + 1,
-			       pEvtDat[2], pEvtDat[3]);
+			       eventcause, pevt_dat[0] + 1, pevt_dat[1] + 1,
+			       pevt_dat[2], pevt_dat[3]);
 		}
 		break;
 

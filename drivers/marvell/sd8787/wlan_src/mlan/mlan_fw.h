@@ -31,8 +31,12 @@ Change log:
 /** Interface header length */
 #define INTF_HEADER_LEN     4
 
+#ifdef PRAGMA_PACK
+#pragma pack(push, 1)
+#endif
+
 /** Ethernet header */
-typedef struct {
+typedef MLAN_PACK_START struct {
     /** Ethernet header destination address */
 	t_u8 dest_addr[MLAN_MAC_ADDR_LENGTH];
     /** Ethernet header source address */
@@ -40,10 +44,10 @@ typedef struct {
     /** Ethernet header length */
 	t_u16 h803_len;
 
-} Eth803Hdr_t;
+} MLAN_PACK_END Eth803Hdr_t;
 
 /** RFC 1042 header */
-typedef struct {
+typedef MLAN_PACK_START struct {
     /** LLC DSAP */
 	t_u8 llc_dsap;
     /** LLC SSAP */
@@ -55,11 +59,7 @@ typedef struct {
     /** SNAP type */
 	t_u16 snap_type;
 
-} Rfc1042Hdr_t;
-
-#ifdef PRAGMA_PACK
-#pragma pack(push, 1)
-#endif
+} MLAN_PACK_END Rfc1042Hdr_t;
 
 /** Rx packet header */
 typedef MLAN_PACK_START struct {
@@ -685,6 +685,13 @@ typedef enum _WLAN_802_11_WEP_STATUS {
 /** ExtCap : Reset support QosMap */
 #define RESET_EXTCAP_QOS_MAP(ext_cap) (ext_cap.Qos_Map = 0)
 
+/** ExtCap : Support for TDLS wider bandwidth */
+#define ISSUPP_EXTCAP_TDLS_WIDER_BANDWIDTH(ext_cap) (ext_cap.TDLSWildBandwidth)
+/** ExtCap : Set support TDLS wider bandwidth */
+#define SET_EXTCAP_TDLS_WIDER_BANDWIDTH(ext_cap) (ext_cap.TDLSWildBandwidth = 1)
+/** ExtCap : Reset support TDLS wider bandwidth */
+#define RESET_EXTCAP_TDLS_WIDER_BANDWIDTH(ext_cap) (ext_cap.TDLSWildBandwidth = 0)
+
 /** LLC/SNAP header len   */
 #define LLC_SNAP_LEN    8
 
@@ -763,6 +770,8 @@ typedef enum _WLAN_802_11_WEP_STATUS {
 
 /** Host Command ID : 802.11 deauthenticate */
 #define HostCmd_CMD_802_11_DEAUTHENTICATE     0x0024
+/** Host Command ID: 802.11 disassoicate */
+#define HostCmd_CMD_802_11_DISASSOCIATE       0x0026
 /** Host Command ID : MAC control */
 #define HostCmd_CMD_MAC_CONTROL               0x0028
 /** Host Command ID : 802.11 Ad-Hoc start */
@@ -890,8 +899,6 @@ typedef enum _WLAN_802_11_WEP_STATUS {
 #define HostCmd_CMD_RECONFIGURE_TX_BUFF       0x00d9
 /** Host Command ID: AMSDU Aggr Ctrl */
 #define HostCmd_CMD_AMSDU_AGGR_CTRL	      	  0x00df
-/** Host Command ID: Configure TX Beamforming capability */
-#define HostCmd_CMD_TX_BF_CFG                 0x0104
 
 /** Host Command ID : 802.11 TX power configuration */
 #define HostCmd_CMD_TXPWR_CFG                 0x00d1
@@ -3379,80 +3386,6 @@ typedef MLAN_PACK_START struct _MrvlIETypes_HTOperationalMCSSet_t {
 	t_u8 ht_operational_mcs_bitmap[16];
 } MLAN_PACK_END MrvlIETypes_HTOperationalMCSSet_t;
 
-/** bf global args */
-typedef struct MLAN_PACK_START _bf_global_cfg_args {
-    /** Global enable/disable bf */
-	t_u8 bf_enbl;
-    /** Global enable/disable sounding */
-	t_u8 sounding_enbl;
-    /** FB Type */
-	t_u8 fb_type;
-    /** SNR Threshold */
-	t_u8 snr_threshold;
-    /** Sounding interval */
-	t_u16 sounding_interval;
-    /** BF mode */
-	t_u8 bf_mode;
-    /** Reserved */
-	t_u8 reserved;
-} MLAN_PACK_END bf_global_cfg_args;
-
-/** bf_trigger_sound_args_t */
-typedef MLAN_PACK_START struct _bf_trigger_sound_args_t {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** Status */
-	t_u8 status;
-} MLAN_PACK_END bf_trigger_sound_args_t;
-
-/** bf periodicity args */
-typedef MLAN_PACK_START struct _bf_periodicity_args {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** Current Tx BF Interval */
-	t_u16 interval;
-    /** Status */
-	t_u8 status;
-} MLAN_PACK_END bf_periodicity_args;
-
-/** bf peer configuration args */
-typedef struct MLAN_PACK_START _bf_peer_args {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** Reserved */
-	t_u16 reserved;
-    /** Enable/Disable Beamforming */
-	t_u8 bf_enbl;
-    /** Enable/Disable sounding */
-	t_u8 sounding_enbl;
-    /** FB Type */
-	t_u8 fb_type;
-} MLAN_PACK_END bf_peer_args;
-
-/** bf_snr_thr_t */
-typedef MLAN_PACK_START struct _bf_snr_thr_t {
-    /** Peer MAC address */
-	t_u8 peer_mac[MLAN_MAC_ADDR_LENGTH];
-    /** SNR */
-	t_u8 snr;
-} MLAN_PACK_END bf_snr_thr_t;
-
-/** HostCmd_DS_TX_BF_CFG */
-typedef MLAN_PACK_START struct _HostCmd_DS_TX_BF_CFG {
-	/* Beamforming action */
-	t_u16 bf_action;
-	/* action - SET/GET */
-	t_u16 action;
-
-	MLAN_PACK_START union {
-		bf_global_cfg_args bf_global_cfg;
-		bf_trigger_sound_args_t bf_sound_args;
-		bf_periodicity_args bf_periodicity;
-		bf_peer_args tx_bf_peer;
-		bf_snr_thr_t bf_snr;
-	} MLAN_PACK_END body;
-} MLAN_PACK_END HostCmd_DS_TX_BF_CFG;
-
 #ifdef WIFI_DIRECT_SUPPORT
 /** MrvlIEtypes_psk_t */
 typedef MLAN_PACK_START struct _MrvlIEtypes_psk_t {
@@ -3592,14 +3525,10 @@ typedef MLAN_PACK_START struct _HostCmd_DS_VERSION_EXT {
 
 /** HostCmd_CMD_802_11_RF_ANTENNA */
 typedef MLAN_PACK_START struct _HostCmd_DS_802_11_RF_ANTENNA {
-    /** Action for Tx antenna */
-	t_u16 action_tx;
-    /** Tx antenna mode Bit0:1, Bit1:2, Bit0-1:1+2, 0xffff: diversity */
-	t_u16 tx_antenna_mode;
-    /** Action for Rx antenna */
-	t_u16 action_rx;
-    /** Rx antenna mode Bit0:1, Bit1:2, Bit0-1:1+2, 0xffff: diversity */
-	t_u16 rx_antenna_mode;
+    /** Action */
+	t_u16 action;
+    /**  Antenna or 0xffff (diversity) */
+	t_u16 antenna_mode;
 } MLAN_PACK_END HostCmd_DS_802_11_RF_ANTENNA;
 
 /** HostCmd_DS_802_11_IBSS_STATUS */
@@ -3773,112 +3702,112 @@ typedef MLAN_PACK_START struct _MrvlIEtypes_MacAddr_t {
 
 #ifdef UAP_SUPPORT
 /** TLV type : AP Channel band Config */
-#define TLV_TYPE_UAP_CHAN_BAND_CONFIG (PROPRIETARY_TLV_BASE_ID + 0x2a)	/* 0x012a
-									 */
+#define TLV_TYPE_UAP_CHAN_BAND_CONFIG\
+		(PROPRIETARY_TLV_BASE_ID + 0x2a)	/* 0x012a */
 /** TLV type : AP Mac address */
-#define TLV_TYPE_UAP_MAC_ADDRESS      (PROPRIETARY_TLV_BASE_ID + 0x2b)	/* 0x012b
-									 */
+#define TLV_TYPE_UAP_MAC_ADDRESS\
+		(PROPRIETARY_TLV_BASE_ID + 0x2b)	/* 0x012b */
 /** TLV type : AP Beacon period */
-#define TLV_TYPE_UAP_BEACON_PERIOD    (PROPRIETARY_TLV_BASE_ID + 0x2c)	/* 0x012c
-									 */
+#define TLV_TYPE_UAP_BEACON_PERIOD\
+		(PROPRIETARY_TLV_BASE_ID + 0x2c)	/* 0x012c */
 /** TLV type : AP DTIM period */
-#define TLV_TYPE_UAP_DTIM_PERIOD      (PROPRIETARY_TLV_BASE_ID + 0x2d)	/* 0x012d
-									 */
+#define TLV_TYPE_UAP_DTIM_PERIOD\
+		(PROPRIETARY_TLV_BASE_ID + 0x2d)	/* 0x012d */
 /** TLV type : AP Tx power */
-#define TLV_TYPE_UAP_TX_POWER         (PROPRIETARY_TLV_BASE_ID + 0x2f)	/* 0x012f
-									 */
+#define TLV_TYPE_UAP_TX_POWER\
+		(PROPRIETARY_TLV_BASE_ID + 0x2f)	/* 0x012f */
 /** TLV type : AP SSID broadcast control */
-#define TLV_TYPE_UAP_BCAST_SSID_CTL   (PROPRIETARY_TLV_BASE_ID + 0x30)	/* 0x0130
-									 */
+#define TLV_TYPE_UAP_BCAST_SSID_CTL\
+		(PROPRIETARY_TLV_BASE_ID + 0x30)	/* 0x0130 */
 /** TLV type : AP Preamble control */
-#define TLV_TYPE_UAP_PREAMBLE_CTL     (PROPRIETARY_TLV_BASE_ID + 0x31)	/* 0x0131
-									 */
+#define TLV_TYPE_UAP_PREAMBLE_CTL\
+		(PROPRIETARY_TLV_BASE_ID + 0x31)	/* 0x0131 */
 /** TLV type : AP Antenna control */
-#define TLV_TYPE_UAP_ANTENNA_CTL      (PROPRIETARY_TLV_BASE_ID + 0x32)	/* 0x0132
-									 */
+#define TLV_TYPE_UAP_ANTENNA_CTL\
+		(PROPRIETARY_TLV_BASE_ID + 0x32)	/* 0x0132 */
 /** TLV type : AP RTS threshold */
-#define TLV_TYPE_UAP_RTS_THRESHOLD    (PROPRIETARY_TLV_BASE_ID + 0x33)	/* 0x0133
-									 */
+#define TLV_TYPE_UAP_RTS_THRESHOLD\
+		(PROPRIETARY_TLV_BASE_ID + 0x33)	/* 0x0133 */
 /** TLV type : AP Tx data rate */
-#define TLV_TYPE_UAP_TX_DATA_RATE     (PROPRIETARY_TLV_BASE_ID + 0x35)	/* 0x0135
-									 */
+#define TLV_TYPE_UAP_TX_DATA_RATE\
+		(PROPRIETARY_TLV_BASE_ID + 0x35)	/* 0x0135 */
 /** TLV type: AP Packet forwarding control */
-#define TLV_TYPE_UAP_PKT_FWD_CTL      (PROPRIETARY_TLV_BASE_ID + 0x36)	/* 0x0136
-									 */
+#define TLV_TYPE_UAP_PKT_FWD_CTL\
+		(PROPRIETARY_TLV_BASE_ID + 0x36)	/* 0x0136 */
 /** TLV type: STA information */
-#define TLV_TYPE_UAP_STA_INFO         (PROPRIETARY_TLV_BASE_ID + 0x37)	/* 0x0137
-									 */
+#define TLV_TYPE_UAP_STA_INFO\
+		(PROPRIETARY_TLV_BASE_ID + 0x37)	/* 0x0137 */
 /** TLV type: AP STA MAC address filter */
-#define TLV_TYPE_UAP_STA_MAC_ADDR_FILTER (PROPRIETARY_TLV_BASE_ID + 0x38)	/* 0x0138
-										 */
+#define TLV_TYPE_UAP_STA_MAC_ADDR_FILTER\
+		(PROPRIETARY_TLV_BASE_ID + 0x38)	/* 0x0138 */
 /** TLV type: AP STA ageout timer */
-#define TLV_TYPE_UAP_STA_AGEOUT_TIMER (PROPRIETARY_TLV_BASE_ID + 0x39)	/* 0x0139
-									 */
+#define TLV_TYPE_UAP_STA_AGEOUT_TIMER\
+		(PROPRIETARY_TLV_BASE_ID + 0x39)	/* 0x0139 */
 /** TLV type: AP WEP keys */
-#define TLV_TYPE_UAP_WEP_KEY          (PROPRIETARY_TLV_BASE_ID + 0x3b)	/* 0x013b
-									 */
+#define TLV_TYPE_UAP_WEP_KEY\
+		(PROPRIETARY_TLV_BASE_ID + 0x3b)	/* 0x013b */
 /** TLV type: AP WPA passphrase */
-#define TLV_TYPE_UAP_WPA_PASSPHRASE   (PROPRIETARY_TLV_BASE_ID + 0x3c)	/* 0x013c
-									 */
+#define TLV_TYPE_UAP_WPA_PASSPHRASE\
+		(PROPRIETARY_TLV_BASE_ID + 0x3c)	/* 0x013c */
 /** TLV type: AP protocol */
-#define TLV_TYPE_UAP_ENCRYPT_PROTOCOL (PROPRIETARY_TLV_BASE_ID + 0x40)	/* 0x0140
-									 */
+#define TLV_TYPE_UAP_ENCRYPT_PROTOCOL\
+		(PROPRIETARY_TLV_BASE_ID + 0x40)	/* 0x0140 */
 /** TLV type: AP AKMP */
-#define TLV_TYPE_UAP_AKMP             (PROPRIETARY_TLV_BASE_ID + 0x41)	/* 0x0141
-									 */
+#define TLV_TYPE_UAP_AKMP\
+		(PROPRIETARY_TLV_BASE_ID + 0x41)	/* 0x0141 */
 /** TLV type: AP Fragment threshold */
-#define TLV_TYPE_UAP_FRAG_THRESHOLD   (PROPRIETARY_TLV_BASE_ID + 0x46)	/* 0x0146
-									 */
+#define TLV_TYPE_UAP_FRAG_THRESHOLD\
+		(PROPRIETARY_TLV_BASE_ID + 0x46)	/* 0x0146 */
 /** TLV type: AP Group rekey timer */
-#define TLV_TYPE_UAP_GRP_REKEY_TIME   (PROPRIETARY_TLV_BASE_ID + 0x47)	/* 0x0147
-									 */
+#define TLV_TYPE_UAP_GRP_REKEY_TIME\
+		(PROPRIETARY_TLV_BASE_ID + 0x47)	/* 0x0147 */
 /**TLV type : AP Max Station number */
-#define TLV_TYPE_UAP_MAX_STA_CNT      (PROPRIETARY_TLV_BASE_ID + 0x55)	/* 0x0155
-									 */
+#define TLV_TYPE_UAP_MAX_STA_CNT\
+		(PROPRIETARY_TLV_BASE_ID + 0x55)	/* 0x0155 */
 /**TLV type : AP Retry limit */
-#define TLV_TYPE_UAP_RETRY_LIMIT      (PROPRIETARY_TLV_BASE_ID + 0x5d)	/* 0x015d
-									 */
+#define TLV_TYPE_UAP_RETRY_LIMIT\
+		(PROPRIETARY_TLV_BASE_ID + 0x5d)	/* 0x015d */
 /** TLV type : AP MCBC data rate */
-#define TLV_TYPE_UAP_MCBC_DATA_RATE   (PROPRIETARY_TLV_BASE_ID + 0x62)	/* 0x0162
-									 */
+#define TLV_TYPE_UAP_MCBC_DATA_RATE\
+		(PROPRIETARY_TLV_BASE_ID + 0x62)	/* 0x0162 */
 /**TLV type: AP RSN replay protection */
-#define TLV_TYPE_UAP_RSN_REPLAY_PROTECT  (PROPRIETARY_TLV_BASE_ID + 0x64)	/* 0x0164
-										 */
+#define TLV_TYPE_UAP_RSN_REPLAY_PROTECT\
+		(PROPRIETARY_TLV_BASE_ID + 0x64)	/* 0x0164 */
 /** TLV ID : Management Frame */
-#define TLV_TYPE_UAP_MGMT_FRAME          (PROPRIETARY_TLV_BASE_ID + 0x68)	/* 0x0168
-										 */
+#define TLV_TYPE_UAP_MGMT_FRAME\
+		(PROPRIETARY_TLV_BASE_ID + 0x68)	/* 0x0168 */
 #ifdef UAP_SUPPORT
 /**TLV type: AP mgmt IE passthru mask */
-#define TLV_TYPE_UAP_MGMT_IE_PASSTHRU_MASK  (PROPRIETARY_TLV_BASE_ID + 0x70)	/* 0x0170
-										 */
+#define TLV_TYPE_UAP_MGMT_IE_PASSTHRU_MASK\
+		(PROPRIETARY_TLV_BASE_ID + 0x70)	/* 0x0170 */
 #endif
 /** TLV : 20/40 coex config */
-#define TLV_TYPE_2040_BSS_COEX_CONTROL      (PROPRIETARY_TLV_BASE_ID + 0x98)	/* 0x0198
-										 */
+#define TLV_TYPE_2040_BSS_COEX_CONTROL\
+		(PROPRIETARY_TLV_BASE_ID + 0x98)	/* 0x0198 */
 /**TLV type: AP pairwise handshake timeout */
-#define TLV_TYPE_UAP_EAPOL_PWK_HSK_TIMEOUT  (PROPRIETARY_TLV_BASE_ID + 0x75)	/* 0x0175
-										 */
+#define TLV_TYPE_UAP_EAPOL_PWK_HSK_TIMEOUT\
+		(PROPRIETARY_TLV_BASE_ID + 0x75)	/* 0x0175 */
 /**TLV type: AP pairwise handshake retries */
-#define TLV_TYPE_UAP_EAPOL_PWK_HSK_RETRIES  (PROPRIETARY_TLV_BASE_ID + 0x76)	/* 0x0176
-										 */
+#define TLV_TYPE_UAP_EAPOL_PWK_HSK_RETRIES\
+		(PROPRIETARY_TLV_BASE_ID + 0x76)	/* 0x0176 */
 /**TLV type: AP groupwise handshake timeout */
-#define TLV_TYPE_UAP_EAPOL_GWK_HSK_TIMEOUT  (PROPRIETARY_TLV_BASE_ID + 0x77)	/* 0x0177
-										 */
+#define TLV_TYPE_UAP_EAPOL_GWK_HSK_TIMEOUT\
+		(PROPRIETARY_TLV_BASE_ID + 0x77)	/* 0x0177 */
 /**TLV type: AP groupwise handshake retries */
-#define TLV_TYPE_UAP_EAPOL_GWK_HSK_RETRIES  (PROPRIETARY_TLV_BASE_ID + 0x78)	/* 0x0178
-										 */
+#define TLV_TYPE_UAP_EAPOL_GWK_HSK_RETRIES\
+		(PROPRIETARY_TLV_BASE_ID + 0x78)	/* 0x0178 */
 /** TLV type: AP PS STA ageout timer */
-#define TLV_TYPE_UAP_PS_STA_AGEOUT_TIMER (PROPRIETARY_TLV_BASE_ID + 0x7b)	/* 0x017b
-										 */
+#define TLV_TYPE_UAP_PS_STA_AGEOUT_TIMER\
+		(PROPRIETARY_TLV_BASE_ID + 0x7b)	/* 0x017b */
 /** TLV type : Pairwise Cipher */
-#define TLV_TYPE_PWK_CIPHER              (PROPRIETARY_TLV_BASE_ID + 0x91)	/* 0x0191
-										 */
+#define TLV_TYPE_PWK_CIPHER\
+		(PROPRIETARY_TLV_BASE_ID + 0x91)	/* 0x0191 */
 /** TLV type : Group Cipher */
-#define TLV_TYPE_GWK_CIPHER              (PROPRIETARY_TLV_BASE_ID + 0x92)	/* 0x0192
-										 */
+#define TLV_TYPE_GWK_CIPHER\
+		(PROPRIETARY_TLV_BASE_ID + 0x92)	/* 0x0192 */
 /** TLV type : BSS Status */
-#define TLV_TYPE_BSS_STATUS              (PROPRIETARY_TLV_BASE_ID + 0x93)	/* 0x0193
-										 */
+#define TLV_TYPE_BSS_STATUS\
+		(PROPRIETARY_TLV_BASE_ID + 0x93)	/* 0x0193 */
 
 #ifdef WIFI_DIRECT_SUPPORT
 /** TLV type : AP PSK */
@@ -4239,11 +4168,11 @@ typedef MLAN_PACK_START struct _HostCmd_DS_STA_DEAUTH {
 /** Host Command id: POWER_MGMT  */
 #define HOST_CMD_POWER_MGMT_EXT                   0x00ef
 /** TLV type: AP Sleep param */
-#define TLV_TYPE_AP_SLEEP_PARAM         (PROPRIETARY_TLV_BASE_ID + 0x6a)	/* 0x016a
-										 */
+#define TLV_TYPE_AP_SLEEP_PARAM\
+		(PROPRIETARY_TLV_BASE_ID + 0x6a)	/* 0x016a */
 /** TLV type: AP Inactivity Sleep param */
-#define TLV_TYPE_AP_INACT_SLEEP_PARAM   (PROPRIETARY_TLV_BASE_ID + 0x6b)	/* 0x016b
-										 */
+#define TLV_TYPE_AP_INACT_SLEEP_PARAM\
+		(PROPRIETARY_TLV_BASE_ID + 0x6b)	/* 0x016b */
 
 /** MrvlIEtypes_sleep_param_t */
 typedef MLAN_PACK_START struct _MrvlIEtypes_sleep_param_t {
@@ -4705,8 +4634,6 @@ typedef struct MLAN_PACK_START _HostCmd_DS_COMMAND {
 		HostCmd_DS_11N_CFG htcfg;
 	/** reject addba req conditions configuration */
 		HostCmd_DS_REJECT_ADDBA_REQ rejectaddbareq;
-	/** 11n configuration */
-		HostCmd_DS_TX_BF_CFG tx_bf_cfg;
 	/** WMM status get */
 		HostCmd_DS_WMM_GET_STATUS get_wmm_status;
 	/** WMM ADDTS */

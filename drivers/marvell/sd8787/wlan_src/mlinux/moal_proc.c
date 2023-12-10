@@ -292,7 +292,7 @@ static const struct file_operations info_proc_fops = {
  *  @return 	   BT_STATUS_SUCCESS
  */
 static int
-parse_cmd52_string(const char __user * buffer, size_t len, int *func, int *reg,
+parse_cmd52_string(const char *buffer, size_t len, int *func, int *reg,
 		   int *val)
 {
 	int ret = MLAN_STATUS_SUCCESS;
@@ -302,6 +302,9 @@ parse_cmd52_string(const char __user * buffer, size_t len, int *func, int *reg,
 	ENTER();
 
 	string = (char *)kmalloc(CMD52_STR_LEN, GFP_KERNEL);
+	if (string == NULL)
+		return -ENOMEM;
+
 	memset(string, 0, CMD52_STR_LEN);
 	memcpy(string, buffer + strlen("sdcmd52rw="),
 	       MIN((CMD52_STR_LEN - 1), (len - strlen("sdcmd52rw="))));
@@ -313,23 +316,19 @@ parse_cmd52_string(const char __user * buffer, size_t len, int *func, int *reg,
 
 	/* Get func */
 	pos = strsep(&string, " \t");
-	if (pos) {
+	if (pos)
 		*func = woal_string_to_number(pos);
-	}
 
 	/* Get reg */
 	pos = strsep(&string, " \t");
-	if (pos) {
+	if (pos)
 		*reg = woal_string_to_number(pos);
-	}
 
 	/* Get val (optional) */
 	pos = strsep(&string, " \t");
-	if (pos) {
+	if (pos)
 		*val = woal_string_to_number(pos);
-	}
-	if (string)
-		kfree(string);
+	kfree(string);
 	LEAVE();
 	return ret;
 }
@@ -381,11 +380,10 @@ woal_config_write(struct file *f, const char __user * buf, size_t count,
 		line += strlen("soft_reset") + 1;
 		config_data = (t_u32) woal_string_to_number(line);
 		PRINTM(MINFO, "soft_reset: %d\n", (int)config_data);
-		if (woal_request_soft_reset(handle) == MLAN_STATUS_SUCCESS) {
+		if (woal_request_soft_reset(handle) == MLAN_STATUS_SUCCESS)
 			handle->hardware_status = HardwareStatusReset;
-		} else {
+		else
 			PRINTM(MERROR, "Could not perform soft reset\n");
-		}
 	}
 	if (!strncmp(databuf, "drv_mode", strlen("drv_mode"))) {
 		line += strlen("drv_mode") + 1;
@@ -399,8 +397,8 @@ woal_config_write(struct file *f, const char __user * buf, size_t count,
 	}
 	if (!strncmp(databuf, "sdcmd52rw=", strlen("sdcmd52rw=")) &&
 	    count > strlen("sdcmd52rw=")) {
-		parse_cmd52_string((const char __user *)databuf, (size_t) count,
-				   &func, &reg, &val);
+		parse_cmd52_string((const char *)databuf, (size_t) count, &func,
+				   &reg, &val);
 		woal_sdio_read_write_cmd52(handle, func, reg, val);
 	}
 	if (!strncmp(databuf, "debug_dump", strlen("debug_dump"))) {

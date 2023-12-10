@@ -24,10 +24,15 @@
 
 #include <linux/irqreturn.h>
 
+/** SD8787 card type */
+#define CARD_TYPE_SD8787   0x01
+/** SD8777 card type */
+#define CARD_TYPE_SD8777   0x02
+
 /** IRQ return type */
 typedef irqreturn_t IRQ_RET_TYPE;
 /** IRQ return */
-#define IRQ_RET		return IRQ_HANDLED
+#define IRQ_RET		(return IRQ_HANDLED)
 /** ISR notifier function */
 typedef IRQ_RET_TYPE(*isr_notifier_fn_t) (s32 irq, void *dev_id,
 					  struct pt_regs * reg);
@@ -244,6 +249,8 @@ struct sdio_mmc_card {
 int sd_read_cmd52_val(bt_private * priv);
 /** This function updates card reg based on the Cmd52 value in dev structure */
 int sd_write_cmd52_val(bt_private * priv, int func, int reg, int val);
+
+void sdio_update_card_type(bt_private * priv, void *card);
 
 #ifdef SDIO_SUSPEND_RESUME
 #ifdef MMC_PM_KEEP_POWER

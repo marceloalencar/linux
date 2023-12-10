@@ -115,7 +115,7 @@ woal_associate_ssid_bssid(moal_private * priv, struct iwreq *wrq)
 		} else {
 			if (mac_idx < ETH_ALEN)
 				ssid_bssid.bssid[mac_idx] =
-					(t_u8) woal_atox((char *)buf + (int)i);
+					(t_u8) woal_atox(buf + i);
 
 			while ((isxdigit(buf[i + 1]) && (i < buflen))) {
 				/* Skip entire hex value */
@@ -638,8 +638,7 @@ woal_11n_htcap_cfg(moal_private * priv, struct iwreq *wrq)
 	wrq->u.data.length = data_length;
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -707,8 +706,7 @@ woal_11n_amsdu_aggr_ctrl(moal_private * priv, struct iwreq *wrq)
 	}
 	wrq->u.data.length = 2;
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -810,8 +808,7 @@ woal_11n_tx_cfg(moal_private * priv, struct iwreq *wrq)
 	wrq->u.data.length = data_length;
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -902,9 +899,7 @@ woal_11n_prio_tbl(moal_private * priv, struct iwreq *wrq)
 	}
 
 error:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -948,9 +943,8 @@ woal_addba_reject(moal_private * priv, struct iwreq *wrq)
 		}
 
 		wrq->u.data.length = MAX_NUM_TID;
-		for (i = 0; i < (wrq->u.data.length); ++i) {
+		for (i = 0; i < (wrq->u.data.length); ++i)
 			data[i] = cfg_11n->param.addba_reject[i];
-		}
 
 		if (copy_to_user(wrq->u.data.pointer, data,
 				 sizeof(int) * wrq->u.data.length)) {
@@ -988,9 +982,7 @@ woal_addba_reject(moal_private * priv, struct iwreq *wrq)
 		goto error;
 	}
 error:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1090,9 +1082,7 @@ woal_addba_para_updt(moal_private * priv, struct iwreq *wrq)
 	}
 
 error:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1145,8 +1135,7 @@ woal_txbuf_cfg(moal_private * priv, struct iwreq *wrq)
 	}
 	wrq->u.data.length = 1;
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1360,8 +1349,7 @@ woal_inactivity_timeout_ext(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1468,9 +1456,8 @@ woal_ecl_sys_clock(moal_private * priv, struct iwreq *wrq)
 		cfg->param.sys_clock.sys_clk_type = MLAN_CLK_CONFIGURABLE;
 		cfg->param.sys_clock.sys_clk_num =
 			MIN(MLAN_MAX_CLK_NUM, data_length);
-		for (i = 0; i < cfg->param.sys_clock.sys_clk_num; i++) {
+		for (i = 0; i < cfg->param.sys_clock.sys_clk_num; i++)
 			cfg->param.sys_clock.sys_clk[i] = (t_u16) data[i];
-		}
 
 		if (MLAN_STATUS_SUCCESS !=
 		    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
@@ -1479,8 +1466,7 @@ woal_ecl_sys_clock(moal_private * priv, struct iwreq *wrq)
 		}
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1635,9 +1621,7 @@ woal_band_cfg(moal_private * priv, struct iwreq *wrq)
 	}
 
 error:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1710,8 +1694,7 @@ woal_reg_read_write(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1781,8 +1764,7 @@ woal_read_eeprom(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1861,8 +1843,7 @@ woal_mem_read_write(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -1943,8 +1924,7 @@ woal_get_log(moal_private * priv, struct iwreq *wrq)
 		}
 	}
 done:
-	if (buf)
-		kfree(buf);
+	kfree(buf);
 	LEAVE();
 	return ret;
 }
@@ -2113,8 +2093,7 @@ woal_tx_power_cfg(moal_private * priv, struct iwreq *wrq)
 		wrq->u.data.length = pcfg->param.power_ext.len;
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2160,8 +2139,7 @@ woal_get_txrx_rate(moal_private * priv, struct iwreq *wrq)
 	}
 	wrq->u.data.length = 2;
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2282,73 +2260,7 @@ woal_beacon_interval(moal_private * priv, struct iwreq *wrq)
 	}
 	wrq->u.data.length = 1;
 done:
-	if (req)
-		kfree(req);
-	LEAVE();
-	return ret;
-}
-
-/**
- *  @brief Set/Get ATIM window
- *
- *  @param priv     A pointer to moal_private structure
- *  @param wrq      A pointer to iwreq structure
- *
- *  @return         0 --success, otherwise fail
- */
-static int
-woal_atim_window(moal_private * priv, struct iwreq *wrq)
-{
-	int ret = 0;
-	mlan_ds_bss *bss = NULL;
-	mlan_ioctl_req *req = NULL;
-	int atim = 0;
-
-	ENTER();
-
-	if (wrq->u.data.length) {
-		if (copy_from_user(&atim, wrq->u.data.pointer, sizeof(int))) {
-			PRINTM(MERROR, "Copy from user failed\n");
-			ret = -EFAULT;
-			goto done;
-		}
-		if ((atim < 0) || (atim > MLAN_MAX_ATIM_WINDOW)) {
-			ret = -EINVAL;
-			goto done;
-		}
-	}
-
-	req = woal_alloc_mlan_ioctl_req(sizeof(mlan_ds_bss));
-	if (req == NULL) {
-		ret = -ENOMEM;
-		goto done;
-	}
-	bss = (mlan_ds_bss *) req->pbuf;
-	bss->sub_command = MLAN_OID_IBSS_ATIM_WINDOW;
-	req->req_id = MLAN_IOCTL_BSS;
-	if (!wrq->u.data.length)
-		req->action = MLAN_ACT_GET;
-	else {
-		req->action = MLAN_ACT_SET;
-		bss->param.atim_window = atim;
-	}
-
-	if (MLAN_STATUS_SUCCESS !=
-	    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
-		ret = -EFAULT;
-		goto done;
-	}
-
-	if (copy_to_user
-	    (wrq->u.data.pointer, (t_u8 *) & bss->param.atim_window,
-	     sizeof(int))) {
-		ret = -EFAULT;
-		goto done;
-	}
-	wrq->u.data.length = 1;
-done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2397,7 +2309,7 @@ woal_set_get_txrate(moal_private * priv, struct iwreq *wrq)
 		else {
 			if ((rateindex != MLAN_RATE_INDEX_MCS32) &&
 			    ((rateindex < 0) ||
-			     (rateindex > MLAN_RATE_INDEX_MCS15))) {
+			     (rateindex > MLAN_RATE_INDEX_MCS7))) {
 				ret = -EINVAL;
 				goto done;
 			}
@@ -2419,13 +2331,11 @@ woal_set_get_txrate(moal_private * priv, struct iwreq *wrq)
 		else
 			rateindex = rate->param.rate_cfg.rate;
 		wrq->u.data.length = 1;
-		if (copy_to_user(wrq->u.data.pointer, &rateindex, sizeof(int))) {
+		if (copy_to_user(wrq->u.data.pointer, &rateindex, sizeof(int)))
 			ret = -EFAULT;
-		}
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2485,8 +2395,7 @@ woal_set_get_regioncode(moal_private * priv, struct iwreq *wrq)
 			ret = -EFAULT;
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2668,8 +2577,7 @@ woal_set_get_qos_cfg(moal_private * priv, struct iwreq *wrq)
 		wrq->u.data.length = 1;
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2727,8 +2635,7 @@ woal_wws_cfg(moal_private * priv, struct iwreq *wrq)
 		wrq->u.data.length = 1;
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2793,8 +2700,7 @@ woal_sleep_pd(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2907,9 +2813,7 @@ woal_sleep_params_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -2968,71 +2872,7 @@ woal_set_get_11h_local_pwr_constraint(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
-	LEAVE();
-	return ret;
-}
-
-/**
- *  @brief Set/get HT stream configurations
- *
- *  @param priv     A pointer to moal_private structure
- *  @param wrq      A pointer to iwreq structure
- *  @return         0 --success, otherwise fail
- */
-static int
-woal_ht_stream_cfg_ioctl(moal_private * priv, struct iwreq *wrq)
-{
-	int ret = 0, data = 0;
-	mlan_ioctl_req *req = NULL;
-	mlan_ds_11n_cfg *cfg = NULL;
-
-	ENTER();
-
-	req = woal_alloc_mlan_ioctl_req(sizeof(mlan_ds_11n_cfg));
-	if (req == NULL) {
-		ret = -ENOMEM;
-		goto done;
-	}
-	cfg = (mlan_ds_11n_cfg *) req->pbuf;
-	if (wrq->u.data.length) {
-		if (copy_from_user(&data, wrq->u.data.pointer, sizeof(int))) {
-			PRINTM(MINFO, "Copy from user failed\n");
-			ret = -EFAULT;
-			goto done;
-		}
-		if (data != HT_STREAM_MODE_1X1 && data != HT_STREAM_MODE_2X2) {
-			PRINTM(MINFO, "Invalid argument\n");
-			ret = -EINVAL;
-			goto done;
-		}
-		cfg->param.stream_cfg = data;
-		req->action = MLAN_ACT_SET;
-	} else
-		req->action = MLAN_ACT_GET;
-
-	cfg->sub_command = MLAN_OID_11N_CFG_STREAM_CFG;
-	req->req_id = MLAN_IOCTL_11N_CFG;
-
-	if (MLAN_STATUS_SUCCESS !=
-	    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
-		ret = -EFAULT;
-		goto done;
-	}
-
-	/* Copy response to user */
-	data = (int)cfg->param.stream_cfg;
-	if (copy_to_user(wrq->u.data.pointer, &data, sizeof(int))) {
-		PRINTM(MINFO, "Copy to user failed\n");
-		ret = -EFAULT;
-		goto done;
-	}
-	wrq->u.data.length = 1;
-
-done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3090,8 +2930,7 @@ woal_mac_control_ioctl(moal_private * priv, struct iwreq *wrq)
 	wrq->u.data.length = 1;
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3144,8 +2983,71 @@ woal_thermal_ioctl(moal_private * priv, struct iwreq *wrq)
 	wrq->u.data.length = 1;
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
+	LEAVE();
+	return ret;
+}
+
+/**
+ *  @brief Set/get hotspot enable state
+ *
+ *  @param priv     Pointer to the moal_private driver data struct
+ *  @param wrq      Pointer to user data
+ *
+ *  @return         0 --success, otherwise fail
+ */
+static int
+woal_cfg_hotspot(moal_private * priv, struct iwreq *wrq)
+{
+	int ret = 0;
+	mlan_ioctl_req *req = NULL;
+	mlan_ds_misc_cfg *cfg = NULL;
+	int config;
+
+	ENTER();
+
+	if (wrq->u.data.length > 1) {
+		PRINTM(MERROR, "Invalid no of arguments!\n");
+		ret = -EINVAL;
+		goto done;
+	}
+
+	req = woal_alloc_mlan_ioctl_req(sizeof(mlan_ds_misc_cfg));
+	if (req == NULL) {
+		ret = -ENOMEM;
+		goto done;
+	}
+	cfg = (mlan_ds_misc_cfg *) req->pbuf;
+	if (wrq->u.data.length == 0)
+		req->action = MLAN_ACT_GET;
+	else {
+		if (copy_from_user(&config, wrq->u.data.pointer, sizeof(int))) {
+			PRINTM(MERROR, "copy from user failed\n");
+			ret = -EFAULT;
+			goto done;
+		}
+		cfg->param.hotspot_cfg = config;
+		req->action = MLAN_ACT_SET;
+	}
+
+	cfg->sub_command = MLAN_OID_MISC_HOTSPOT_CFG;
+	req->req_id = MLAN_IOCTL_MISC_CFG;
+
+	if (MLAN_STATUS_SUCCESS !=
+	    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
+		ret = -EFAULT;
+		goto done;
+	}
+
+	config = cfg->param.hotspot_cfg;
+	if (copy_to_user(wrq->u.data.pointer, &config, sizeof(int))) {
+		ret = -EFAULT;
+		goto done;
+	}
+	wrq->u.data.length = 1;
+
+done:
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3267,8 +3169,7 @@ woal_wmm_enable_ioctl(moal_private * priv, struct iwreq *wrq)
 		wrq->u.data.length = 1;
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3337,9 +3238,7 @@ woal_11d_enable_ioctl(moal_private * priv, struct iwreq *wrq)
 		wrq->u.data.length = 1;
 	}
 done:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3379,9 +3278,7 @@ woal_11d_clr_chan_table(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3437,8 +3334,7 @@ woal_wps_cfg_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3528,7 +3424,7 @@ woal_passphrase(moal_private * priv, struct iwreq *wrq)
 			       sec->param.passphrase.ssid.ssid,
 			       (int)sec->param.passphrase.ssid.ssid_len);
 		} else if (!strnicmp(opt, "bssid", strlen(opt))) {
-			woal_mac2u8((t_u8 *) sec->param.passphrase.bssid, end);
+			woal_mac2u8(sec->param.passphrase.bssid, end);
 		} else if (!strnicmp(opt, "psk", strlen(opt)) &&
 			   req->action == MLAN_ACT_SET) {
 			if (strlen(end) != MLAN_PMK_HEXSTR_LENGTH) {
@@ -3620,8 +3516,7 @@ woal_passphrase(moal_private * priv, struct iwreq *wrq)
 
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3667,8 +3562,7 @@ woal_get_esupp_mode(moal_private * priv, struct iwreq *wrq)
 	}
 	wrq->u.data.length = 3;
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3759,7 +3653,7 @@ woal_adhoc_aes_ioctl(moal_private * priv, struct iwreq *wrq)
 				tmp += sprintf((char *)tmp, "%02x", key_hex[i]);
 		} else if (data_length >= 2) {
 			/* Parse the buf to get the cmd_action */
-			action = woal_atox((char *)buf);
+			action = woal_atox(buf);
 			if (action < 1 || action > 2) {
 				PRINTM(MERROR, "Invalid action argument %d\n",
 				       action);
@@ -3832,9 +3726,119 @@ woal_adhoc_aes_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
+	LEAVE();
+	return ret;
+}
 
+/**
+ *  @brief Get GTK/PTK
+ *
+ *  @param priv     A pointer to moal_private structure
+ *  @param wrq      A pointer to user data
+ *
+ *  @return         0 --success, otherwise fail
+ */
+static int
+woal_get_key_ioctl(moal_private * priv, struct iwreq *wrq)
+{
+	int ret = 0;
+	unsigned int i;
+	t_u8 key_ascii[256];
+	t_u8 *tmp;
+	mlan_ds_sec_cfg *sec = NULL;
+	mlan_ioctl_req *req = NULL;
+
+	ENTER();
+
+	memset(key_ascii, 0x00, sizeof(key_ascii));
+	tmp = key_ascii;
+
+	if (priv->media_connected == MFALSE) {
+		PRINTM(MERROR, "Can't get key in un-associated state\n");
+		ret = -EFAULT;
+		goto done;
+	}
+
+	req = woal_alloc_mlan_ioctl_req(sizeof(mlan_ds_sec_cfg));
+	if (req == NULL) {
+		ret = -ENOMEM;
+		goto done;
+	}
+
+	/* Get Unicast Key */
+	req->req_id = MLAN_IOCTL_SEC_CFG;
+	req->action = MLAN_ACT_GET;
+	sec = (mlan_ds_sec_cfg *) req->pbuf;
+	sec->sub_command = MLAN_OID_SEC_QUERY_KEY;
+	sec->param.encrypt_key.key_index = 0;
+	sec->param.encrypt_key.key_flags = 0;
+	if (MLAN_STATUS_SUCCESS !=
+	    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
+		ret = -EFAULT;
+		goto done;
+	}
+	if (sec->param.encrypt_key.key_len) {
+		sprintf((char *)tmp, "\n%s", "PTK: ");
+		tmp += 5;
+		for (i = 0; i < sec->param.encrypt_key.key_len; i++)
+			tmp += sprintf((char *)tmp, "%02x",
+				       sec->param.encrypt_key.key_material[i]);
+	}
+
+	/* Get Multicase Key */
+	req->req_id = MLAN_IOCTL_SEC_CFG;
+	req->action = MLAN_ACT_GET;
+	sec = (mlan_ds_sec_cfg *) req->pbuf;
+	sec->sub_command = MLAN_OID_SEC_QUERY_KEY;
+	sec->param.encrypt_key.key_index = 0;
+	sec->param.encrypt_key.key_flags = KEY_FLAG_GROUP_KEY;
+	memset(sec->param.encrypt_key.mac_addr, 0x0, MLAN_MAC_ADDR_LENGTH);
+	if (MLAN_STATUS_SUCCESS !=
+	    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
+		ret = -EFAULT;
+		goto done;
+	}
+	if (sec->param.encrypt_key.key_len) {
+		sprintf((char *)tmp, "\n%s", "GTK: ");
+		tmp += 5;
+		for (i = 0; i < sec->param.encrypt_key.key_len; i++)
+			tmp += sprintf((char *)tmp, "%02x",
+				       sec->param.encrypt_key.key_material[i]);
+	}
+
+	/* Get IGTK Key */
+	req->req_id = MLAN_IOCTL_SEC_CFG;
+	req->action = MLAN_ACT_GET;
+	sec = (mlan_ds_sec_cfg *) req->pbuf;
+	sec->sub_command = MLAN_OID_SEC_QUERY_KEY;
+	sec->param.encrypt_key.key_index = 0;
+	sec->param.encrypt_key.key_flags = KEY_FLAG_AES_MCAST_IGTK;
+	memset(sec->param.encrypt_key.mac_addr, 0x0, MLAN_MAC_ADDR_LENGTH);
+	if (MLAN_STATUS_SUCCESS !=
+	    woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT)) {
+		ret = -EFAULT;
+		goto done;
+	}
+	if (sec->param.encrypt_key.key_len) {
+		sprintf((char *)tmp, "\n%s", "IGTK: ");
+		tmp += 6;
+		for (i = 0; i < sec->param.encrypt_key.key_len; i++)
+			tmp += sprintf((char *)tmp, "%02x",
+				       sec->param.encrypt_key.key_material[i]);
+	}
+
+	wrq->u.data.length = sizeof(key_ascii) + 1;
+	if (wrq->u.data.pointer) {
+		if (copy_to_user
+		    (wrq->u.data.pointer, &key_ascii, tmp - key_ascii)) {
+			PRINTM(MERROR, "copy_to_user failed\n");
+			ret = -EFAULT;
+			goto done;
+		}
+	}
+done:
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3885,8 +3889,7 @@ woal_arp_filter(moal_private * priv, struct iwreq *wrq)
 		goto done;
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -3973,8 +3976,7 @@ woal_set_get_ip_addr(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (ioctl_req)
-		kfree(ioctl_req);
+	kfree(ioctl_req);
 	LEAVE();
 	return ret;
 }
@@ -4039,357 +4041,7 @@ woal_tx_bf_cap_ioctl(moal_private * priv, struct iwreq *wrq)
 	wrq->u.data.length = 1;
 
 done:
-	if (req)
-		kfree(req);
-	LEAVE();
-	return ret;
-}
-
-/* Maximum input output characters in group WOAL_SET_GET_256_CHAR */
-#define MAX_IN_OUT_CHAR     256
-/** Tx BF Global conf argument index */
-#define BF_ENABLE_PARAM     1
-#define SOUND_ENABLE_PARAM  2
-#define FB_TYPE_PARAM       3
-#define SNR_THRESHOLD_PARAM 4
-#define SOUND_INTVL_PARAM   5
-#define BF_MODE_PARAM       6
-#define MAX_TX_BF_GLOBAL_ARGS   6
-#define BF_CFG_ACT_GET      0
-#define BF_CFG_ACT_SET      1
-
-/**
- *  @brief Set/Get Transmit beamforming configuration
- *
- *  @param priv     A pointer to moal_private structure
- *  @param wrq      A pointer to iwreq structure
- *
- *  @return         0 -- success, otherwise fail
- */
-static int
-woal_tx_bf_cfg_ioctl(moal_private * priv, struct iwreq *wrq)
-{
-	int ret = 0, data_length = wrq->u.data.length;
-	int bf_action = 0, interval = 0;
-	int snr = 0, i, tmp_val;
-	t_u8 buf[MAX_IN_OUT_CHAR], char_count = 0;
-	t_u8 *str, *token, *pos;
-	t_u16 action = 0;
-
-	mlan_ds_11n_tx_bf_cfg bf_cfg;
-	mlan_trigger_sound_args *bf_sound = NULL;
-	mlan_tx_bf_peer_args *tx_bf_peer = NULL;
-	mlan_snr_thr_args *bf_snr = NULL;
-	mlan_bf_periodicity_args *bf_periodicity = NULL;
-	mlan_bf_global_cfg_args *bf_global = NULL;
-
-	ENTER();
-
-	memset(&bf_cfg, 0, sizeof(bf_cfg));
-	/* Pointer to corresponding buffer */
-	bf_sound = bf_cfg.body.bf_sound;
-	tx_bf_peer = bf_cfg.body.tx_bf_peer;
-	bf_snr = bf_cfg.body.bf_snr;
-	bf_periodicity = bf_cfg.body.bf_periodicity;
-	bf_global = &bf_cfg.body.bf_global_cfg;
-
-	/* Total characters in buffer */
-	char_count = data_length - 1;
-	memset(buf, 0, sizeof(buf));
-	if (char_count) {
-		if (data_length > sizeof(buf)) {
-			PRINTM(MERROR, "Too many arguments\n");
-			ret = -EINVAL;
-			goto done;
-		}
-		if (copy_from_user(buf, wrq->u.data.pointer, data_length)) {
-			PRINTM(MERROR, "copy from user failed\n");
-			ret = -EFAULT;
-			goto done;
-		}
-
-		if (char_count > 1 && buf[1] != ';') {
-			PRINTM(MERROR,
-			       "No action argument. Separate with ';'\n");
-			ret = -EINVAL;
-			goto done;
-		}
-		/* Replace ';' with NULL in the string to separate args */
-		for (i = 0; i < char_count; i++) {
-			if (buf[i] == ';')
-				buf[i] = '\0';
-		}
-		/* The first byte represents the beamforming action */
-		if (woal_atoi(&bf_action, &buf[0]) != MLAN_STATUS_SUCCESS) {
-			ret = -EINVAL;
-			goto done;
-		}
-		switch (bf_action) {
-		case BF_GLOBAL_CONFIGURATION:
-			if (char_count == 1) {
-				action = MLAN_ACT_GET;
-				bf_cfg.action = BF_CFG_ACT_GET;
-			} else {
-				action = MLAN_ACT_SET;
-				bf_cfg.action = BF_CFG_ACT_SET;
-				/* Eliminate action field */
-				token = &buf[2];
-				for (i = 1, str = &buf[2]; token != NULL; i++) {
-					token = strstr(str, " ");
-					pos = str;
-					if (token != NULL) {
-						*token = '\0';
-						str = token + 1;
-					}
-					woal_atoi(&tmp_val, pos);
-					switch (i) {
-					case BF_ENABLE_PARAM:
-						bf_global->bf_enbl =
-							(t_u8) tmp_val;
-						break;
-					case SOUND_ENABLE_PARAM:
-						bf_global->sounding_enbl =
-							(t_u8) tmp_val;
-						break;
-					case FB_TYPE_PARAM:
-						bf_global->fb_type =
-							(t_u8) tmp_val;
-						break;
-					case SNR_THRESHOLD_PARAM:
-						bf_global->snr_threshold =
-							(t_u8) tmp_val;
-						break;
-					case SOUND_INTVL_PARAM:
-						bf_global->sounding_interval =
-							(t_u16) tmp_val;
-						break;
-					case BF_MODE_PARAM:
-						bf_global->bf_mode =
-							(t_u8) tmp_val;
-						break;
-					default:
-						PRINTM(MERROR,
-						       "Invalid Argument\n");
-						ret = -EINVAL;
-						goto done;
-					}
-				}
-			}
-			break;
-		case TRIGGER_SOUNDING_FOR_PEER:
-			/* First arg = 2 BfAction Second arg = 17 MAC
-			   "00:50:43:20:BF:64" */
-			if (char_count != 19) {
-				PRINTM(MERROR, "Invalid argument\n");
-				ret = -EINVAL;
-				goto done;
-			}
-			woal_mac2u8(bf_sound->peer_mac, &buf[2]);
-			action = MLAN_ACT_SET;
-			bf_cfg.action = BF_CFG_ACT_SET;
-			break;
-		case SET_GET_BF_PERIODICITY:
-			/* First arg = 2 BfAction Second arg = 18 MAC
-			   "00:50:43:20:BF:64;" Third arg = 1 (min char) TX BF
-			   interval 10 (max char) u32 maximum value 4294967295 */
-			if (char_count < 19 || char_count > 30) {
-				PRINTM(MERROR, "Invalid argument\n");
-				ret = -EINVAL;
-				goto done;
-			}
-
-			woal_mac2u8(bf_periodicity->peer_mac, &buf[2]);
-			if (char_count == 19) {
-				action = MLAN_ACT_GET;
-				bf_cfg.action = BF_CFG_ACT_GET;
-			} else {
-				action = MLAN_ACT_SET;
-				bf_cfg.action = BF_CFG_ACT_SET;
-				if (woal_atoi(&interval, &buf[20]) !=
-				    MLAN_STATUS_SUCCESS) {
-					ret = -EINVAL;
-					goto done;
-				}
-				bf_periodicity->interval = interval;
-			}
-			break;
-		case TX_BF_FOR_PEER_ENBL:
-			/* Handle only SET operation here First arg = 2
-			   BfAction Second arg = 18 MAC "00:50:43:20:BF:64;"
-			   Third arg = 2 enable/disable bf Fourth arg = 2
-			   enable/disable sounding Fifth arg = 1 FB Type */
-			if (char_count != 25 && char_count != 1) {
-				PRINTM(MERROR, "Invalid argument\n");
-				ret = -EINVAL;
-				goto done;
-			}
-			if (char_count == 1) {
-				action = MLAN_ACT_GET;
-				bf_cfg.action = BF_CFG_ACT_GET;
-			} else {
-				woal_mac2u8(tx_bf_peer->peer_mac, &buf[2]);
-				woal_atoi(&tmp_val, &buf[20]);
-				tx_bf_peer->bf_enbl = (t_u8) tmp_val;
-				woal_atoi(&tmp_val, &buf[22]);
-				tx_bf_peer->sounding_enbl = (t_u8) tmp_val;
-				woal_atoi(&tmp_val, &buf[24]);
-				tx_bf_peer->fb_type = (t_u8) tmp_val;
-				action = MLAN_ACT_SET;
-				bf_cfg.action = BF_CFG_ACT_SET;
-			}
-			break;
-		case SET_SNR_THR_PEER:
-			/* First arg = 2 BfAction Second arg = 18 MAC
-			   "00:50:43:20:BF:64;" Third arg = 1/2 SNR u8 - can be
-			   1/2 charerters */
-			if (char_count != 1 &&
-			    !(char_count == 21 || char_count == 22)) {
-				PRINTM(MERROR, "Invalid argument\n");
-				ret = -EINVAL;
-				goto done;
-			}
-			if (char_count == 1) {
-				action = MLAN_ACT_GET;
-				bf_cfg.action = BF_CFG_ACT_GET;
-			} else {
-				woal_mac2u8(bf_snr->peer_mac, &buf[2]);
-				if (woal_atoi(&snr, &buf[20]) !=
-				    MLAN_STATUS_SUCCESS) {
-					ret = -EINVAL;
-					goto done;
-				}
-				bf_snr->snr = snr;
-				action = MLAN_ACT_SET;
-				bf_cfg.action = BF_CFG_ACT_SET;
-			}
-			break;
-		default:
-			ret = -EINVAL;
-			goto done;
-		}
-
-		/* Save the value */
-		bf_cfg.bf_action = bf_action;
-		if (MLAN_STATUS_SUCCESS !=
-		    woal_set_get_tx_bf_cfg(priv, action, &bf_cfg)) {
-			ret = -EFAULT;
-			goto done;
-		}
-	} else {
-		ret = -EINVAL;
-		goto done;
-	}
-
-	if (action == MLAN_ACT_GET) {
-		data_length = 0;
-		memset(buf, 0, sizeof(buf));
-		switch (bf_action) {
-		case BF_GLOBAL_CONFIGURATION:
-			data_length +=
-				sprintf(buf + data_length, "%d ",
-					(int)bf_global->bf_enbl);
-			data_length +=
-				sprintf(buf + data_length, "%d ",
-					(int)bf_global->sounding_enbl);
-			data_length +=
-				sprintf(buf + data_length, "%d ",
-					(int)bf_global->fb_type);
-			data_length +=
-				sprintf(buf + data_length, "%d ",
-					(int)bf_global->snr_threshold);
-			data_length +=
-				sprintf(buf + data_length, "%d ",
-					(int)bf_global->sounding_interval);
-			data_length +=
-				sprintf(buf + data_length, "%d ",
-					(int)bf_global->bf_mode);
-			break;
-		case TRIGGER_SOUNDING_FOR_PEER:
-			data_length += sprintf(buf + data_length,
-					       "%02x:%02x:%02x:%02x:%02x:%02x",
-					       bf_sound->peer_mac[0],
-					       bf_sound->peer_mac[1],
-					       bf_sound->peer_mac[2],
-					       bf_sound->peer_mac[3],
-					       bf_sound->peer_mac[4],
-					       bf_sound->peer_mac[5]);
-			data_length += sprintf(buf + data_length, "%c", ';');
-			data_length +=
-				sprintf(buf + data_length, "%d",
-					bf_sound->status);
-			break;
-		case SET_GET_BF_PERIODICITY:
-			data_length += sprintf(buf + data_length,
-					       "%02x:%02x:%02x:%02x:%02x:%02x",
-					       bf_periodicity->peer_mac[0],
-					       bf_periodicity->peer_mac[1],
-					       bf_periodicity->peer_mac[2],
-					       bf_periodicity->peer_mac[3],
-					       bf_periodicity->peer_mac[4],
-					       bf_periodicity->peer_mac[5]);
-			data_length += sprintf(buf + data_length, "%c", ' ');
-			data_length +=
-				sprintf(buf + data_length, "%d",
-					bf_periodicity->interval);
-			break;
-		case TX_BF_FOR_PEER_ENBL:
-			for (i = 0; i < bf_cfg.no_of_peers; i++) {
-				data_length += sprintf(buf + data_length,
-						       "%02x:%02x:%02x:%02x:%02x:%02x",
-						       tx_bf_peer->peer_mac[0],
-						       tx_bf_peer->peer_mac[1],
-						       tx_bf_peer->peer_mac[2],
-						       tx_bf_peer->peer_mac[3],
-						       tx_bf_peer->peer_mac[4],
-						       tx_bf_peer->peer_mac[5]);
-				data_length +=
-					sprintf(buf + data_length, "%c", ' ');
-				data_length +=
-					sprintf(buf + data_length, "%d;",
-						tx_bf_peer->bf_enbl);
-				data_length +=
-					sprintf(buf + data_length, "%d;",
-						tx_bf_peer->sounding_enbl);
-				data_length +=
-					sprintf(buf + data_length, "%d ",
-						tx_bf_peer->fb_type);
-				tx_bf_peer++;
-			}
-			break;
-		case SET_SNR_THR_PEER:
-			for (i = 0; i < bf_cfg.no_of_peers; i++) {
-				data_length += sprintf(buf + data_length,
-						       "%02x:%02x:%02x:%02x:%02x:%02x",
-						       bf_snr->peer_mac[0],
-						       bf_snr->peer_mac[1],
-						       bf_snr->peer_mac[2],
-						       bf_snr->peer_mac[3],
-						       bf_snr->peer_mac[4],
-						       bf_snr->peer_mac[5]);
-				data_length +=
-					sprintf(buf + data_length, "%c", ';');
-				data_length +=
-					sprintf(buf + data_length, "%d",
-						bf_snr->snr);
-				data_length +=
-					sprintf(buf + data_length, "%c", ' ');
-				bf_snr++;
-			}
-			break;
-		default:
-			ret = -EINVAL;
-			goto done;
-		}
-		buf[data_length] = '\0';
-	}
-
-	wrq->u.data.length = data_length;
-	if (copy_to_user(wrq->u.data.pointer, buf, wrq->u.data.length)) {
-		ret = -EFAULT;
-		goto done;
-	}
-
-done:
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -4441,9 +4093,8 @@ moal_ret_get_scan_table_ioctl(struct iwreq *wrq,
 							 &pcurrent,
 							 &space_left);
 
-		if (ret_code == MLAN_STATUS_SUCCESS) {
+		if (ret_code == MLAN_STATUS_SUCCESS)
 			num_scans_done = 1;
-		}
 	} else {
 		scan_start--;
 
@@ -4463,9 +4114,8 @@ moal_ret_get_scan_table_ioctl(struct iwreq *wrq,
 								 &pcurrent,
 								 &space_left);
 
-			if (ret_code == MLAN_STATUS_SUCCESS) {
+			if (ret_code == MLAN_STATUS_SUCCESS)
 				num_scans_done++;
-			}
 		}
 	}
 
@@ -4518,11 +4168,10 @@ woal_get_scan_table_ioctl(moal_private * priv, struct iwreq *wrq)
 		ret = -EFAULT;
 		goto done;
 	}
-	if (scan_start) {
+	if (scan_start)
 		scan->sub_command = MLAN_OID_SCAN_NORMAL;
-	} else {
+	else
 		scan->sub_command = MLAN_OID_SCAN_GET_CURRENT_BSS;
-	}
 	/* Send IOCTL request to MLAN */
 	status = woal_request_ioctl(priv, req, MOAL_IOCTL_WAIT);
 	if (status == MLAN_STATUS_SUCCESS) {
@@ -4531,7 +4180,7 @@ woal_get_scan_table_ioctl(moal_private * priv, struct iwreq *wrq)
 						       scan_start);
 	}
 done:
-	if (req && (status != MLAN_STATUS_PENDING))
+	if (status != MLAN_STATUS_PENDING)
 		kfree(req);
 	LEAVE();
 	return status;
@@ -4628,7 +4277,7 @@ woal_set_user_scan_ioctl(moal_private * priv, struct iwreq *wrq)
 	MOAL_REL_SEMAPHORE(&handle->async_sem);
 
 done:
-	if (req && (status != MLAN_STATUS_PENDING))
+	if (status != MLAN_STATUS_PENDING)
 		kfree(req);
 	LEAVE();
 	return status;
@@ -4791,8 +4440,8 @@ woal_cmd53rdwr_ioctl(moal_private * priv, struct iwreq *wrq)
 		ret = -EINVAL;
 		goto done;
 	}
-	PRINTM(MINFO, "CMD53 read/write, func = %d, addr = %#x, mode = %d, "
-	       "block size = %d, block(byte) number = %d\n",
+	PRINTM(MINFO,
+	       "CMD53 read/write, func = %d, addr = %#x, mode = %d, block size = %d, block(byte) number = %d\n",
 	       func, reg, mode, blklen, blknum);
 
 	if (!rw) {
@@ -4836,10 +4485,8 @@ woal_cmd53rdwr_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (buf)
-		kfree(buf);
-	if (data)
-		kfree(data);
+	kfree(buf);
+	kfree(data);
 	LEAVE();
 	return ret;
 }
@@ -4951,8 +4598,7 @@ woal_do_sdio_mpa_ctrl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5046,8 +4692,7 @@ woal_set_get_scan_cfg(moal_private * priv, struct iwreq *wrq)
 		wrq->u.data.length = ARRAY_SIZE(data);
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5183,8 +4828,7 @@ woal_set_get_ps_cfg(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5295,8 +4939,7 @@ woal_wmm_addts_req_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5388,8 +5031,7 @@ woal_wmm_delts_req_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5464,8 +5106,7 @@ woal_wmm_queue_config_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5544,8 +5185,7 @@ woal_wmm_queue_stats_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5610,8 +5250,7 @@ woal_wmm_queue_status_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5682,8 +5321,7 @@ woal_wmm_ts_status_ioctl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5854,9 +5492,7 @@ woal_port_ctrl(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -5954,9 +5590,7 @@ woal_dfs_testing(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -6024,8 +5658,7 @@ woal_mgmt_frame_passthru_ctrl(moal_private * priv, struct iwreq *wrq)
 	wrq->u.data.length = 1;
 
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -6105,9 +5738,7 @@ woal_cfp_code(moal_private * priv, struct iwreq *wrq)
 	}
 
 done:
-	if (req)
-		kfree(req);
-
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -6126,15 +5757,10 @@ woal_set_get_tx_rx_ant(moal_private * priv, struct iwreq *wrq)
 	int ret = 0;
 	mlan_ds_radio_cfg *radio = NULL;
 	mlan_ioctl_req *req = NULL;
-	int data[2] = { 0 };
+	int data = 0;
 
 	ENTER();
 
-	if (wrq->u.data.length > 2) {
-		PRINTM(MERROR, "Invalid number of argument!\n");
-		ret = -EFAULT;
-		goto done;
-	}
 	req = woal_alloc_mlan_ioctl_req(sizeof(mlan_ds_radio_cfg));
 	if (req == NULL) {
 		ret = -ENOMEM;
@@ -6144,15 +5770,12 @@ woal_set_get_tx_rx_ant(moal_private * priv, struct iwreq *wrq)
 	radio->sub_command = MLAN_OID_ANT_CFG;
 	req->req_id = MLAN_IOCTL_RADIO_CFG;
 	if (wrq->u.data.length) {
-		if (copy_from_user(data, wrq->u.data.pointer, sizeof(data))) {
+		if (copy_from_user(&data, wrq->u.data.pointer, sizeof(int))) {
 			PRINTM(MERROR, "Copy from user failed\n");
 			ret = -EFAULT;
 			goto done;
 		}
-		radio->param.ant_cfg.tx_antenna = data[0];
-		radio->param.ant_cfg.rx_antenna = data[0];
-		if (wrq->u.data.length == 2)
-			radio->param.ant_cfg.rx_antenna = data[1];
+		radio->param.antenna = data;
 		req->action = MLAN_ACT_SET;
 	} else
 		req->action = MLAN_ACT_GET;
@@ -6163,18 +5786,14 @@ woal_set_get_tx_rx_ant(moal_private * priv, struct iwreq *wrq)
 	}
 	if (!wrq->u.data.length) {
 		wrq->u.data.length = 1;
-		data[0] = radio->param.ant_cfg.tx_antenna;
-		data[1] = radio->param.ant_cfg.rx_antenna;
-		if (data[0] && data[1] && (data[0] != data[1]))
-			wrq->u.data.length = 2;
-		if (copy_to_user(wrq->u.data.pointer, data, sizeof(data))) {
+		data = radio->param.antenna;
+		if (copy_to_user(wrq->u.data.pointer, &data, sizeof(int))) {
 			ret = -EFAULT;
 			goto done;
 		}
 	}
 done:
-	if (req)
-		kfree(req);
+	kfree(req);
 	LEAVE();
 	return ret;
 }
@@ -6281,14 +5900,14 @@ woal_wext_do_ioctl(struct net_device *dev, struct ifreq *req, int cmd)
 		case WOAL_SET_GET_11H_LOCAL_PWR_CONSTRAINT:
 			ret = woal_set_get_11h_local_pwr_constraint(priv, wrq);
 			break;
-		case WOAL_HT_STREAM_CFG:
-			ret = woal_ht_stream_cfg_ioctl(priv, wrq);
-			break;
 		case WOAL_MAC_CONTROL:
 			ret = woal_mac_control_ioctl(priv, wrq);
 			break;
 		case WOAL_THERMAL:
 			ret = woal_thermal_ioctl(priv, wrq);
+			break;
+		case WOAL_CFG_HOTSPOT:
+			ret = woal_cfg_hotspot(priv, wrq);
 			break;
 		default:
 			ret = -EOPNOTSUPP;
@@ -6308,9 +5927,6 @@ woal_wext_do_ioctl(struct net_device *dev, struct ifreq *req, int cmd)
 #endif
 		case WOAL_BEACON_INTERVAL:
 			ret = woal_beacon_interval(priv, wrq);
-			break;
-		case WOAL_ATIM_WINDOW:
-			ret = woal_atim_window(priv, wrq);
 			break;
 		case WOAL_SIGNAL:
 			ret = woal_get_signal(priv, wrq);
@@ -6409,6 +6025,9 @@ woal_wext_do_ioctl(struct net_device *dev, struct ifreq *req, int cmd)
 		case WOAL_ADHOC_AES:
 			ret = woal_adhoc_aes_ioctl(priv, wrq);
 			break;
+		case WOAL_GET_KEY:
+			ret = woal_get_key_ioctl(priv, wrq);
+			break;
 		case WOAL_ASSOCIATE:
 			ret = woal_associate_ssid_bssid(priv, wrq);
 			break;
@@ -6421,9 +6040,6 @@ woal_wext_do_ioctl(struct net_device *dev, struct ifreq *req, int cmd)
 			break;
 		case WOAL_IP_ADDRESS:
 			ret = woal_set_get_ip_addr(priv, wrq);
-			break;
-		case WOAL_TX_BF_CFG:
-			ret = woal_tx_bf_cfg_ioctl(priv, wrq);
 			break;
 		default:
 			ret = -EINVAL;
@@ -6592,7 +6208,7 @@ woal_get_data_rates(moal_private * priv, t_u8 wait_option,
 						MLAN_SUPPORTED_RATES);
 	}
 done:
-	if (req && (status != MLAN_STATUS_PENDING))
+	if (status != MLAN_STATUS_PENDING)
 		kfree(req);
 	LEAVE();
 	return status;
@@ -6639,7 +6255,7 @@ woal_get_channel_list(moal_private * priv, t_u8 wait_option,
 		}
 	}
 done:
-	if (req && (status != MLAN_STATUS_PENDING))
+	if (status != MLAN_STATUS_PENDING)
 		kfree(req);
 	LEAVE();
 	return status;

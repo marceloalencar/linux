@@ -471,7 +471,7 @@ wlan_11n_create_rxreorder_tbl(mlan_private * priv, t_u8 * ta, int tid,
 						      rx_reor_tbl_ptr, seq_num);
 	} else {
 		PRINTM(MDAT_D, "%s: seq_num %d, tid %d, ta " MACSTR
-		       ", win_size %d\n", __FUNCTION__,
+		       ", win_size %d\n", __func__,
 		       seq_num, tid, MAC2STR(ta), win_size);
 		if (pmadapter->callbacks.
 		    moal_malloc(pmadapter->pmoal_handle, sizeof(RxReorderTbl),

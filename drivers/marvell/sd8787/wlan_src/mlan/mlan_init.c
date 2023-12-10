@@ -380,11 +380,10 @@ wlan_init_priv(pmlan_private priv)
 	priv->addba_reject[7] = ADDBA_RSP_STATUS_REJECT;
 	priv->max_amsdu = 0;
 
-	if (GET_BSS_ROLE(priv) == MLAN_BSS_ROLE_STA) {
+	if (GET_BSS_ROLE(priv) == MLAN_BSS_ROLE_STA)
 		priv->port_ctrl_mode = MTRUE;
-	} else {
+	else
 		priv->port_ctrl_mode = MFALSE;
-	}
 	priv->port_open = MFALSE;
 
 	ret = wlan_add_bsspriotbl(priv);
@@ -413,11 +412,10 @@ wlan_init_adapter(pmlan_adapter pmadapter)
 					      data_offset);
 
 #ifdef MFG_CMD_SUPPORT
-	if (pmadapter->init_para.mfg_mode == MLAN_INIT_PARA_DISABLED) {
+	if (pmadapter->init_para.mfg_mode == MLAN_INIT_PARA_DISABLED)
 		pmadapter->mfg_mode = MFALSE;
-	} else {
+	else
 		pmadapter->mfg_mode = pmadapter->init_para.mfg_mode;
-	}
 #endif
 
 	pmadapter->int_mode = pmadapter->init_para.int_mode;
@@ -439,13 +437,12 @@ wlan_init_adapter(pmlan_adapter pmadapter)
 	pmadapter->mpa_tx.pkt_cnt = 0;
 	pmadapter->mpa_tx.start_port = 0;
 
-	if (!pmadapter->init_para.mpa_tx_cfg) {
+	if (!pmadapter->init_para.mpa_tx_cfg)
 		pmadapter->mpa_tx.enabled = MFALSE;
-	} else if (pmadapter->init_para.mpa_tx_cfg == MLAN_INIT_PARA_DISABLED) {
+	else if (pmadapter->init_para.mpa_tx_cfg == MLAN_INIT_PARA_DISABLED)
 		pmadapter->mpa_tx.enabled = MFALSE;
-	} else {
+	else
 		pmadapter->mpa_tx.enabled = MTRUE;
-	}
 	pmadapter->mpa_tx.pkt_aggr_limit = SDIO_MP_AGGR_DEF_PKT_LIMIT;
 #endif /* SDIO_MULTI_PORT_TX_AGGR */
 
@@ -454,13 +451,12 @@ wlan_init_adapter(pmlan_adapter pmadapter)
 	pmadapter->mpa_rx.pkt_cnt = 0;
 	pmadapter->mpa_rx.start_port = 0;
 
-	if (!pmadapter->init_para.mpa_rx_cfg) {
+	if (!pmadapter->init_para.mpa_rx_cfg)
 		pmadapter->mpa_rx.enabled = MFALSE;
-	} else if (pmadapter->init_para.mpa_rx_cfg == MLAN_INIT_PARA_DISABLED) {
+	else if (pmadapter->init_para.mpa_rx_cfg == MLAN_INIT_PARA_DISABLED)
 		pmadapter->mpa_rx.enabled = MFALSE;
-	} else {
+	else
 		pmadapter->mpa_rx.enabled = MTRUE;
-	}
 	pmadapter->mpa_rx.pkt_aggr_limit = SDIO_MP_AGGR_DEF_PKT_LIMIT;
 #endif /* SDIO_MULTI_PORT_RX_AGGR */
 

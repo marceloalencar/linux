@@ -326,6 +326,8 @@ wlan_get_info_ioctl(IN pmlan_adapter pmadapter, IN pmlan_ioctl_req pioctl_req)
 		pget_info->param.fw_info.region_code = pmadapter->region_code;
 		pget_info->param.fw_info.hw_dev_mcs_support =
 			pmadapter->hw_dev_mcs_support;
+		pget_info->param.fw_info.hw_dot_11n_dev_cap =
+			pmadapter->hw_dot_11n_dev_cap;
 		break;
 	case MLAN_OID_GET_BSS_INFO:
 		status = wlan_get_info_bss_info(pmadapter, pioctl_req);
@@ -527,25 +529,20 @@ wlan_radio_ioctl_band_cfg(IN pmlan_adapter pmadapter,
 			pmadapter->adhoc_11n_enabled = MFALSE;
 		}
 	} else {
-		radio_cfg->param.band_cfg.config_bands = pmpriv->config_bands;	/* Infra
-										   Bands
-										 */
-		radio_cfg->param.band_cfg.adhoc_start_band = pmadapter->adhoc_start_band;	/* Adhoc
-												   Band
-												 */
-		radio_cfg->param.band_cfg.adhoc_channel = pmpriv->adhoc_channel;	/* Adhoc
-											   Channel
-											 */
-		radio_cfg->param.band_cfg.fw_bands = pmadapter->fw_bands;	/* FW
-										   support
-										   Bands
-										 */
+		/* Infra Bands */
+		radio_cfg->param.band_cfg.config_bands = pmpriv->config_bands;
+		/* Adhoc Band */
+		radio_cfg->param.band_cfg.adhoc_start_band =
+			pmadapter->adhoc_start_band;
+		/* Adhoc Channel */
+		radio_cfg->param.band_cfg.adhoc_channel = pmpriv->adhoc_channel;
+		/* FW support Bands */
+		radio_cfg->param.band_cfg.fw_bands = pmadapter->fw_bands;
 		PRINTM(MINFO, "Global config band = %d\n",
 		       pmadapter->config_bands);
-		radio_cfg->param.band_cfg.sec_chan_offset = pmadapter->chan_bandwidth;	/* adhoc
-											   channel
-											   bandwidth
-											 */
+		/* adhoc channel bandwidth */
+		radio_cfg->param.band_cfg.sec_chan_offset =
+			pmadapter->chan_bandwidth;
 
 	}
 
@@ -1755,7 +1752,6 @@ exit:
 static int
 wlan_get_modulation_class(pmlan_adapter pmadapter, int rate_index)
 {
-	int tx_mcs_supp = GET_TXMCSSUPP(pmadapter->usr_dev_mcs_support);
 	ENTER();
 	if (rate_index >= MLAN_RATE_INDEX_HRDSSS0 &&
 	    rate_index <= MLAN_RATE_INDEX_HRDSSS3) {
@@ -1767,15 +1763,6 @@ wlan_get_modulation_class(pmlan_adapter pmadapter, int rate_index)
 		return MOD_CLASS_OFDM;
 	} else if (rate_index >= MLAN_RATE_INDEX_MCS0 &&
 		   rate_index <= MLAN_RATE_INDEX_MCS127) {
-		if ((rate_index > MLAN_RATE_INDEX_MCS7 &&
-		     rate_index <= MLAN_RATE_INDEX_MCS15) &&
-		    (tx_mcs_supp < 2)) {
-			PRINTM(MERROR,
-			       "HW don't support 2x2, rate_index=%d hw_mcs_supp=0x%x\n",
-			       rate_index, pmadapter->usr_dev_mcs_support);
-			LEAVE();
-			return 0;
-		}
 		LEAVE();
 		return MOD_CLASS_HT;
 	}
@@ -2025,9 +2012,8 @@ wlan_pm_ioctl_inactivity_timeout(IN pmlan_adapter pmadapter,
 
 	pmcfg = (mlan_ds_pm_cfg *) pioctl_req->pbuf;
 	cmd_action = HostCmd_ACT_GEN_GET;
-	if (pioctl_req->action == MLAN_ACT_SET) {
+	if (pioctl_req->action == MLAN_ACT_SET)
 		cmd_action = HostCmd_ACT_GEN_SET;
-	}
 
 	/* Send request to firmware */
 	ret = wlan_prepare_cmd(pmpriv,
@@ -2235,9 +2221,8 @@ wlan_set_get_sleep_params(IN pmlan_adapter pmadapter,
 
 	pm_cfg = (mlan_ds_pm_cfg *) pioctl_req->pbuf;
 	cmd_action = HostCmd_ACT_GEN_GET;
-	if (pioctl_req->action == MLAN_ACT_SET) {
+	if (pioctl_req->action == MLAN_ACT_SET)
 		cmd_action = HostCmd_ACT_GEN_SET;
-	}
 
 	/* Send command to firmware */
 	ret = wlan_prepare_cmd(pmpriv, HostCmd_CMD_802_11_SLEEP_PARAMS,
@@ -2411,6 +2396,43 @@ wlan_set_wpa_ie_helper(mlan_private * priv, t_u8 * ie_data_ptr, t_u16 ie_len)
 }
 
 /**
+ *  @brief Set OSEN IE
+ *
+ *  @param priv         A pointer to mlan_private structure
+ *  @param ie_data_ptr  A pointer to IE
+ *  @param ie_len       Length of the IE
+ *
+ *  @return             MLAN_STATUS_SUCCESS --success, otherwise fail
+ */
+static mlan_status
+wlan_set_osen_ie(mlan_private * priv, t_u8 * ie_data_ptr, t_u16 ie_len)
+{
+	ENTER();
+	if (ie_len) {
+		if (ie_len > sizeof(priv->osen_ie)) {
+			PRINTM(MWARN, "failed to copy, WAPI IE is too big\n");
+			LEAVE();
+			return MLAN_STATUS_FAILURE;
+		}
+		memcpy(priv->adapter, priv->osen_ie, ie_data_ptr, ie_len);
+		priv->osen_ie_len = (t_u8) ie_len;
+		PRINTM(MIOCTL, "Set osen_ie_len=%d IE=%#x\n", priv->osen_ie_len,
+		       priv->osen_ie[0]);
+		DBG_HEXDUMP(MCMD_D, "osen_ie", priv->osen_ie,
+			    priv->osen_ie_len);
+		priv->sec_info.osen_enabled = MTRUE;
+	} else {
+		memset(priv->adapter, priv->osen_ie, 0, sizeof(priv->osen_ie));
+		priv->osen_ie_len = (t_u8) ie_len;
+		PRINTM(MINFO, "Reset osen_ie_len=%d IE=%#x\n",
+		       priv->osen_ie_len, priv->osen_ie[0]);
+		priv->sec_info.osen_enabled = MFALSE;
+	}
+	LEAVE();
+	return MLAN_STATUS_SUCCESS;
+}
+
+/**
  *  @brief Set WAPI IE
  *
  *  @param priv         A pointer to mlan_private structure
@@ -2471,9 +2493,8 @@ wlan_sec_ioctl_wapi_enable(IN pmlan_adapter pmadapter,
 		else
 			sec->param.wapi_enabled = MFALSE;
 	} else {
-		if (sec->param.wapi_enabled == MFALSE) {
+		if (sec->param.wapi_enabled == MFALSE)
 			wlan_set_wapi_ie(pmpriv, MNULL, 0);
-		}
 	}
 	pioctl_req->data_read_written = sizeof(t_u32) + MLAN_SUB_COMMAND_SIZE;
 	LEAVE();
@@ -2654,9 +2675,8 @@ wlan_sec_ioctl_wpa_enable(IN pmlan_adapter pmadapter,
 		else
 			sec->param.wpa_enabled = MFALSE;
 	} else {
-		if (sec->param.wpa_enabled == MFALSE) {
+		if (sec->param.wpa_enabled == MFALSE)
 			wlan_set_wpa_ie_helper(pmpriv, MNULL, 0);
-		}
 		/** clear adhoc aes flag, when WPA enabled */
 		pmpriv->adhoc_aes_enabled = MFALSE;
 		pmpriv->aes_key.key_len = 0;
@@ -3076,6 +3096,44 @@ wlan_sec_ioctl_encrypt_key(IN pmlan_adapter pmadapter,
 }
 
 /**
+ *  @brief Query Encrpyt key
+ *
+ *  @param pmadapter    A pointer to mlan_adapter structure
+ *  @param pioctl_req   A pointer to ioctl request buffer
+ *
+ *  @return     MLAN_STATUS_PENDING --success, otherwise fail
+ */
+static mlan_status
+wlan_sec_ioctl_query_key(IN pmlan_adapter pmadapter,
+			 IN pmlan_ioctl_req pioctl_req)
+{
+	mlan_status ret = MLAN_STATUS_SUCCESS;
+	mlan_private *pmpriv = pmadapter->priv[pioctl_req->bss_index];
+	mlan_ds_sec_cfg *sec = MNULL;
+
+	ENTER();
+
+	sec = (mlan_ds_sec_cfg *) pioctl_req->pbuf;
+	/* Current driver only supports get PTK/GTK */
+	if (pmpriv->port_open && (pmpriv->sec_info.wpa_enabled
+				  || pmpriv->sec_info.wpa2_enabled
+				  || pmpriv->sec_info.wapi_enabled)) {
+		/* Send request to firmware */
+		ret = wlan_prepare_cmd(pmpriv,
+				       HostCmd_CMD_802_11_KEY_MATERIAL,
+				       HostCmd_ACT_GEN_GET,
+				       KEY_INFO_ENABLED,
+				       (t_void *) pioctl_req,
+				       &sec->param.encrypt_key);
+
+		if (ret == MLAN_STATUS_SUCCESS)
+			ret = MLAN_STATUS_PENDING;
+	}
+	LEAVE();
+	return ret;
+}
+
+/**
  *  @brief Set/Get WPA passphrase for esupplicant
  *
  *  @param pmadapter	A pointer to mlan_adapter structure
@@ -3297,6 +3355,9 @@ wlan_sec_cfg_ioctl(IN pmlan_adapter pmadapter, IN pmlan_ioctl_req pioctl_req)
 	case MLAN_OID_SEC_CFG_ENCRYPT_KEY:
 		status = wlan_sec_ioctl_encrypt_key(pmadapter, pioctl_req);
 		break;
+	case MLAN_OID_SEC_QUERY_KEY:
+		status = wlan_sec_ioctl_query_key(pmadapter, pioctl_req);
+		break;
 	case MLAN_OID_SEC_CFG_PASSPHRASE:
 		status = wlan_sec_ioctl_passphrase(pmadapter, pioctl_req);
 		break;
@@ -3341,6 +3402,7 @@ wlan_set_gen_ie_helper(mlan_private * priv, t_u8 * ie_data_ptr, t_u16 ie_len)
 	IEEEtypes_VendorHeader_t *pvendor_ie;
 	const t_u8 wpa_oui[] = { 0x00, 0x50, 0xf2, 0x01 };
 	const t_u8 wps_oui[] = { 0x00, 0x50, 0xf2, 0x04 };
+	const t_u8 osen_oui[] = { 0x50, 0x6f, 0x9a, 0x12 };
 
 	ENTER();
 
@@ -3350,6 +3412,7 @@ wlan_set_gen_ie_helper(mlan_private * priv, t_u8 * ie_data_ptr, t_u16 ie_len)
 		priv->wps.session_enable = MFALSE;
 		wlan_set_wpa_ie_helper(priv, MNULL, 0);
 		wlan_set_wapi_ie(priv, MNULL, 0);
+		wlan_set_osen_ie(priv, MNULL, 0);
 	} else if (!ie_data_ptr) {
 		/* MNULL check */
 		ret = MLAN_STATUS_FAILURE;
@@ -3371,6 +3434,13 @@ wlan_set_gen_ie_helper(mlan_private * priv, t_u8 * ie_data_ptr, t_u16 ie_len)
 		} else if (pvendor_ie->element_id == WAPI_IE) {
 			/* IE is a WAPI IE so call set_wapi function */
 			ret = wlan_set_wapi_ie(priv, ie_data_ptr, ie_len);
+		} else if ((pvendor_ie->element_id == VENDOR_SPECIFIC_221) &&
+			   (!memcmp
+			    (priv->adapter, pvendor_ie->oui, osen_oui,
+			     sizeof(osen_oui)))) {
+			/* IE is a OSEN IE so call set_osen function */
+			ret = wlan_set_osen_ie(priv, ie_data_ptr, ie_len);
+
 		} else if ((pvendor_ie->element_id == WPS_IE) &&
 			   (priv->wps.session_enable == MFALSE) &&
 			   (!memcmp
@@ -3734,6 +3804,7 @@ wlan_11h_channel_check_req(IN pmlan_adapter pmadapter,
 {
 	pmlan_private pmpriv = MNULL;
 	mlan_status ret = MLAN_STATUS_FAILURE;
+	t_u8 chan_width = CHAN_BW_20MHZ;
 
 	ENTER();
 
@@ -3998,9 +4069,8 @@ wlan_misc_ioctl_warm_reset(IN pmlan_adapter pmadapter,
 	ENTER();
 
     /** Init all the head nodes and free all the locks here */
-	for (i = 0; i < pmadapter->priv_num; i++) {
+	for (i = 0; i < pmadapter->priv_num; i++)
 		wlan_free_priv(pmadapter->priv[i]);
-	}
 
 	while ((pmbuf =
 		(pmlan_buffer) util_dequeue_list(pmadapter->pmoal_handle,
@@ -4018,9 +4088,8 @@ wlan_misc_ioctl_warm_reset(IN pmlan_adapter pmadapter,
 
 	/* Initialize private structures */
 	for (i = 0; i < pmadapter->priv_num; i++) {
-		if (pmadapter->priv[i]) {
+		if (pmadapter->priv[i])
 			wlan_init_priv(pmadapter->priv[i]);
-		}
 	}
 
 	/* Restart the firmware */
@@ -4324,11 +4393,10 @@ wlan_misc_ioctl_subscribe_evt(IN pmlan_adapter pmadapter,
 	ENTER();
 
 	misc = (mlan_ds_misc_cfg *) pioctl_req->pbuf;
-	if (pioctl_req->action == MLAN_ACT_SET) {
+	if (pioctl_req->action == MLAN_ACT_SET)
 		cmd_action = HostCmd_ACT_GEN_SET;
-	} else {
+	else
 		cmd_action = HostCmd_ACT_GEN_GET;
-	}
 
 	/* Send command to firmware */
 	ret = wlan_prepare_cmd(pmpriv,
@@ -4986,6 +5054,9 @@ wlan_misc_cfg_ioctl(IN pmlan_adapter pmadapter, IN pmlan_ioctl_req pioctl_req)
 	case MLAN_OID_MISC_SUBSCRIBE_EVENT:
 		status = wlan_misc_ioctl_subscribe_evt(pmadapter, pioctl_req);
 		break;
+	case MLAN_OID_MISC_HOTSPOT_CFG:
+		status = wlan_misc_hotspot_cfg(pmadapter, pioctl_req);
+		break;
 	case MLAN_OID_MISC_OTP_USER_DATA:
 		status = wlan_misc_otp_user_data(pmadapter, pioctl_req);
 		break;
@@ -5087,7 +5158,8 @@ wlan_scan_ioctl(IN pmlan_adapter pmadapter, IN pmlan_ioctl_req pioctl_req)
 	ENTER();
 
 	pscan = (mlan_ds_scan *) pioctl_req->pbuf;
-	if (pscan->sub_command == MLAN_OID_SCAN_CONFIG)
+	if (pscan->sub_command == MLAN_OID_SCAN_CONFIG
+	    || pscan->sub_command == MLAN_OID_SCAN_BGSCAN_CONFIG)
 		goto start_config;
 	if (pmadapter->scan_processing && pioctl_req->action == MLAN_ACT_SET &&
 	    pscan->sub_command != MLAN_OID_SCAN_CANCEL) {
