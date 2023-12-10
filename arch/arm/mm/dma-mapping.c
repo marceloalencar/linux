@@ -164,7 +164,7 @@ static int __init consistent_init(void)
 	unsigned long base = consistent_base;
 	unsigned long num_ptes = (CONSISTENT_END - base) >> PMD_SHIFT;
 
-	if (cpu_architecture() >= CPU_ARCH_ARMv6)
+	if (cma_available)
 		return 0;
 
 	consistent_pte = kmalloc(num_ptes * sizeof(pte_t), GFP_KERNEL);
@@ -226,6 +226,9 @@ static int __init early_coherent_pool(char *p)
 }
 early_param("coherent_pool", early_coherent_pool);
 
+static void *__alloc_remap_buffer(struct device *dev, size_t size, gfp_t gfp,
+				 pgprot_t prot, struct page **ret_page,
+				 const void *caller);
 /*
  * Initialise the coherent pool for atomic allocations.
  */
@@ -236,13 +239,16 @@ static int __init coherent_init(void)
 	struct page *page;
 	void *ptr;
 
-	if (cpu_architecture() < CPU_ARCH_ARMv6)
-		return 0;
+	if (cma_available)
+		ptr = __alloc_from_contiguous(NULL, size, prot, &page);
+	else
+		ptr = __alloc_remap_buffer(NULL, size, GFP_KERNEL | GFP_DMA,
+			prot, &page, NULL);
 
-	ptr = __alloc_from_contiguous(NULL, size, prot, &page);
 	if (ptr) {
 		coherent_head.vm_start = (unsigned long) ptr;
 		coherent_head.vm_end = (unsigned long) ptr + size;
+		coherent_head.vm_pages = page;
 		printk(KERN_INFO "DMA: preallocated %u KiB pool for atomic coherent allocations\n",
 		       (unsigned)size / 1024);
 		return 0;
@@ -284,7 +290,7 @@ void __init dma_contiguous_remap(void)
 		if (end > arm_lowmem_limit)
 			end = arm_lowmem_limit;
 		if (start >= end)
-			return;
+			continue;
 
 		map.pfn = __phys_to_pfn(start);
 		map.virtual = __phys_to_virt(start);
@@ -470,8 +476,7 @@ static void *__alloc_from_pool(struct device *dev, size_t size,
 	c = arm_vmregion_alloc(&coherent_head, align, size, 0, caller);
 	if (c) {
 		void *ptr = (void *)c->vm_start;
-		struct page *page = virt_to_page(ptr);
-		*ret_page = page;
+		*ret_page = c->vm_pages;
 		return ptr;
 	}
 	return NULL;
@@ -589,10 +594,11 @@ static void *__dma_alloc(struct device *dev, size_t size, dma_addr_t *handle,
 
 	if (arch_is_coherent() || nommu())
 		addr = __alloc_simple_buffer(dev, size, gfp, &page);
-	else if (cpu_architecture() < CPU_ARCH_ARMv6)
-		addr = __alloc_remap_buffer(dev, size, gfp, prot, &page, caller);
-	else if (gfp & GFP_ATOMIC)
+	else if (!(gfp & __GFP_WAIT))
 		addr = __alloc_from_pool(dev, size, &page, caller);
+	else if (!cma_available)
+		addr = __alloc_remap_buffer(dev, size, gfp, prot, &page,
+			caller);
 	else
 		addr = __alloc_from_contiguous(dev, size, prot, &page);
 
@@ -679,12 +685,12 @@ void dma_free_coherent(struct device *dev, size_t size, void *cpu_addr, dma_addr
 
 	if (arch_is_coherent() || nommu()) {
 		__dma_free_buffer(page, size);
-	} else if (cpu_architecture() < CPU_ARCH_ARMv6) {
+	} else if (__free_from_pool(cpu_addr, size)) {
+			return;
+	} else if (!cma_available) {
 		__dma_free_remap(cpu_addr, size);
 		__dma_free_buffer(page, size);
 	} else {
-		if (__free_from_pool(cpu_addr, size))
-			return;
 		/*
 		 * Non-atomic allocations cannot be freed with IRQs disabled
 		 */
