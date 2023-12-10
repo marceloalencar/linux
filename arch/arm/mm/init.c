@@ -299,6 +299,11 @@ static void __init arm_bootmem_free(unsigned long min, unsigned long max_low,
 #ifdef CONFIG_HAVE_ARCH_PFN_VALID
 int pfn_valid(unsigned long pfn)
 {
+#ifdef CONFIG_SPARSEMEM
+	if (pfn_to_section_nr(pfn) >= NR_MEM_SECTIONS
+		|| !valid_section(__nr_to_section(pfn_to_section_nr(pfn))))
+		return 0;
+#endif
 	return memblock_is_memory(__pfn_to_phys(pfn));
 }
 EXPORT_SYMBOL(pfn_valid);
@@ -623,21 +628,19 @@ void __init mem_init(void)
 	for_each_bank(i, &meminfo) {
 		struct membank *bank = &meminfo.bank[i];
 		unsigned int pfn1, pfn2;
-		struct page *page, *end;
+		struct page *page;
 
 		pfn1 = bank_pfn_start(bank);
 		pfn2 = bank_pfn_end(bank);
 
-		page = pfn_to_page(pfn1);
-		end  = pfn_to_page(pfn2 - 1) + 1;
-
 		do {
+			page = pfn_to_page(pfn1);
 			if (PageReserved(page))
 				reserved_pages++;
 			else if (!page_count(page))
 				free_pages++;
-			page++;
-		} while (page < end);
+			pfn1++;
+		} while (pfn1 < pfn2);
 	}
 
 	/*
@@ -775,3 +778,24 @@ static int __init keepinitrd_setup(char *__unused)
 
 __setup("keepinitrd", keepinitrd_setup);
 #endif
+
+#ifdef CONFIG_MEMORY_HOTPLUG
+int arch_add_memory(int nid, u64 start, u64 size)
+{
+	/*
+	 * This function is used to support memory hotplug on arm architecture.
+	 */
+	struct pglist_data *pgdata = NODE_DATA(nid);
+#ifdef CONFIG_MEMORY_FORCE_MOVABLE_HIGHMEM
+	struct zone *zone = pgdata->node_zones + ZONE_MOVABLE;
+#else
+	struct zone *zone = pgdata->node_zones + ZONE_HIGHMEM;
+#endif
+	unsigned long start_pfn = start >> PAGE_SHIFT;
+	unsigned long nr_pages = size >> PAGE_SHIFT;
+
+	memblock_add(start, 1 << SECTION_SIZE_BITS);
+
+	return __add_pages(0, zone, start_pfn, nr_pages);
+}
+#endif /* CONFIG_MEMORY_HOTPLUG */
