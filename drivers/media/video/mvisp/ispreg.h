@@ -27,7 +27,9 @@
 #ifndef ISP_REG_H
 #define ISP_REG_H
 
-struct isp_reg {
+#include <mach/addr-map.h>
+
+struct isp_reg_context {
 	u32 reg;
 	u32 val;
 };
@@ -38,10 +40,12 @@ struct isp_reg {
 #define ISPDMA_IRQRAW				0x0010
 #define ISPDMA_IRQMASK				0x0014
 #define ISPDMA_IRQSTAT				0x0018
+#define ISP_IRQRAW					0x0D00
 #define ISP_IRQMASK					0x0D04
 #define ISP_IRQSTAT					0x0D08
 #define ISPDMA_INSZ					0x0020
 
+#define DXO_MEM_CTRL				0x0050
 
 #define ISPDMA_FBTX0_SDCA			0x0300
 #define ISPDMA_FBTX0_DCSZ			0x0304
@@ -114,16 +118,47 @@ struct isp_reg {
 
 
 #define ISPDMA_DISP_CTRL			0x0108
+#define ISPDMA_DISP_CTRL_1			0x013C
 #define ISPDMA_DISP_DSTSZ			0x010C
 #define ISPDMA_DISP_DSTADDR			0x0110
+#define ISPDMA_DISP_DSTSZ_U			0x0154
+#define ISPDMA_DISP_DSTADDR_U			0x0150
+#define ISPDMA_DISP_DSTSZ_V			0x015C
+#define ISPDMA_DISP_DSTADDR_V			0x0158
 #define ISPDMA_DISP_RAMCTRL			0x0128
+
 #define ISPDMA_CODEC_CTRL			0x0208
+#define ISPDMA_CODEC_CTRL_1			0x023C
 #define ISPDMA_CODEC_DSTSZ			0x020C
 #define ISPDMA_CODEC_DSTADDR		0x0210
+#define ISPDMA_CODEC_DSTSZ_U		0x0254
+#define ISPDMA_CODEC_DSTADDR_U		0x0250
+#define ISPDMA_CODEC_DSTSZ_V		0x025C
+#define ISPDMA_CODEC_DSTADDR_V		0x0258
 #define ISPDMA_CODEC_RAMCTRL		0x0228
 #define ISPDMA_CODEC_STAT			0x0230
 
+#define ISPDMA_DISPL_BASE		0x0100
+#define ISPDMA_CODEC_BASE		0x0200
 
+#define ISPDMA_SDCA	0x00
+#define ISPDMA_DCSZ	0x04
+#define ISPDMA_CTRL	0x08
+#define ISPDMA_DSTSZ	0x0C
+#define ISPDMA_DSTADDR	0x10
+#define ISPDMA_HSIZE	0x14
+#define ISPDMA_VSIZE	0x18
+#define ISPDMA_PITCH	0x1C
+#define ISPDMA_VBSZ	0x20
+#define ISPDMA_RAMCTRL	0x28
+#define ISPDMA_STAT	0x30
+#define ISPDMA_DBG1	0x34
+#define ISPDMA_DBG2	0x38
+#define ISPDMA_CTRL1	0x3C
+#define ISPDMA_DSTADDR_U	0x50
+#define ISPDMA_DSTSZ_U		0x54
+#define ISPDMA_DSTADDR_V	0x58
+#define ISPDMA_DSTSZ_V		0x5C
 
 #define FBTX_DMA_TIMER_VAL				0x80
 #define FBRX_DMA_TIMER_VAL				0x80
@@ -215,6 +250,13 @@ struct isp_reg {
 #define FBTX3_PS_EOF					(0x1 << 16)
 #define CSI2_BRIDEG						(0x1 << 17)
 
+#define CCIC1_VIRT_BASE					(AXI_VIRT_BASE + 0xA000)
+#define CCIC1_REG(x)					(CCIC1_VIRT_BASE + (x))
+
+#define CCIC2_VIRT_BASE					(AXI_VIRT_BASE + 0xA800)
+#define CCIC2_REG(x)					(CCIC2_VIRT_BASE + (x))
+
+#define CCIC_CLKDIV					0x0000FFFF
 
 #define CCIC_Y0_BASE_ADDR				0x0000
 #define CCIC_Y1_BASE_ADDR				0x0004
@@ -249,5 +291,9 @@ struct isp_reg {
 #define CCIC_IRQ_STATUS_EOF0			0x0001
 #define CCIC_IRQ_STATUS_EOF1			0x0002
 #define CCIC_IRQ_STATUS_EOF2			0x0004
+
+#define CCIC_CTRL1_2_FRAME	0x8000000
+#define CCIC_CTRL1_MAGIC_NUMBER	0x3C /* always set according to spec*/
+#define CCIC_CTRL1_DMA_128B	(1 << 25)
 
 #endif	/* ISP_REG_H */
