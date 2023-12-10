@@ -31,13 +31,8 @@
 #include <linux/delay.h>
 #include <linux/workqueue.h>
 #include <linux/slab.h>
-#include <linux/gpio.h>
-#include <linux/regulator/consumer.h>
-#include <linux/of_gpio.h>
-#include <linux/version.h>
-#include <linux/pm.h>
-
-#include "isl29043.h"
+#include <mach/isl29043.h>
+#include <mach/gpio-edge.h>
 
 #define CHIPID_REG		0x0
 #define CFG_REG			0x1
@@ -79,7 +74,6 @@ struct isl29043_dev {
 	unsigned int als_interval;
 	unsigned int ps_interval;
 	struct isl29043_platform_data *pdata;
-	struct regulator *avdd;
 	struct gpio_edge_desc *edge_ps_desc;
 };
 
@@ -89,7 +83,7 @@ static atomic_t suspend_flag = ATOMIC_INIT(0);
 
 static struct delayed_work als_input_work;
 static struct work_struct ps_int_work;
-/* static struct work_struct ps_wakeup_work; */
+static struct work_struct ps_wakeup_work;
 
 static struct isl29043_dev isl29043_dev = {
 	.client = NULL,
@@ -103,7 +97,7 @@ static struct isl29043_dev isl29043_dev = {
 static int active_ps_set(struct device *dev, struct device_attribute *attr,
 			 const char *buf, size_t count)
 {
-	s32 val;
+	u8 val;
 	int ret;
 	int enable = strcmp(buf, "1\n") ? 0 : 1;
 
@@ -111,10 +105,8 @@ static int active_ps_set(struct device *dev, struct device_attribute *attr,
 	if (enable) {
 		if ((isl29043_dev.ps_user_count == 0) &&
 		    (!atomic_read(&suspend_flag))) {
-			if (regulator_enable(isl29043_dev.avdd)) {
-				dev_err(dev, "intersil sensor avdd power supply get failed\n");
-				goto out;
-			}
+			if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+				isl29043_dev.pdata->set_power(1);
 			/* set PROX_LT */
 			ret = i2c_smbus_write_byte_data(isl29043_dev.client,
 							PROX_LT, 10);
@@ -164,7 +156,8 @@ static int active_ps_set(struct device *dev, struct device_attribute *attr,
 			}
 			disable_irq(isl29043_dev.client->irq);
 			dev_info(dev, "PS off\n");
-			regulator_disable(isl29043_dev.avdd);
+			if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+				isl29043_dev.pdata->set_power(0);
 		}
 		isl29043_dev.ps_user_count--;
 		if (isl29043_dev.ps_user_count < 0)
@@ -179,7 +172,7 @@ out:
 static int active_als_set(struct device *dev, struct device_attribute *attr,
 			  const char *buf, size_t count)
 {
-	s32 val;
+	u8 val;
 	int ret;
 	int enable = strcmp(buf, "1\n") ? 0 : 1;
 
@@ -187,10 +180,8 @@ static int active_als_set(struct device *dev, struct device_attribute *attr,
 	if (enable) {
 		if ((isl29043_dev.als_user_count == 0) &&
 		    (!atomic_read(&suspend_flag))) {
-			if (regulator_enable(isl29043_dev.avdd)) {
-				dev_err(dev, "intersil sensor avdd power supply get failed\n");
-				goto out;
-			}
+			if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+				isl29043_dev.pdata->set_power(1);
 			/*
 			 * set ALSIR low threshold to 0x0, set high threshold
 			 * to 0xFFF, so ALS will not trigger interrupt.
@@ -251,7 +242,8 @@ static int active_als_set(struct device *dev, struct device_attribute *attr,
 				goto out;
 			}
 			dev_info(dev, "ALS off\n");
-			regulator_disable(isl29043_dev.avdd);
+			if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+				isl29043_dev.pdata->set_power(0);
 		}
 		isl29043_dev.als_user_count--;
 		if (isl29043_dev.als_user_count < 0)
@@ -525,105 +517,19 @@ static void ps_edge_wakeup(int mfp, void *data)
 {
 	queue_work(system_wq, &ps_wakeup_work);
 }
-*/
-
-#ifdef CONFIG_OF
-static int isl29043_probe_dt(struct i2c_client *client)
-{
-	struct isl29043_platform_data *platform_data;
-	struct device_node *np = client->dev.of_node;
-
-	platform_data = kzalloc(sizeof(*platform_data), GFP_KERNEL);
-	if (platform_data == NULL) {
-		dev_err(&client->dev, "Alloc GFP_KERNEL memory failed.");
-		return -ENOMEM;
-	}
-	client->dev.platform_data = platform_data;
-
-	platform_data->irq =
-		of_get_named_gpio(np, "irq-gpios", 0);
-	if (platform_data->irq < 0) {
-		dev_err(&client->dev, "of_get_named_gpio irq faild\n");
-		return -EINVAL;
-	}
-	platform_data->wakup_gpio =
-		of_get_named_gpio(np, "intersil,wakup-gpios", 0);
-	if (platform_data->wakup_gpio < 0) {
-		dev_err(&client->dev, "of_get_named_gpio wakup gpio faild\n");
-		return -EINVAL;
-	}
-
-	return 0;
-}
-static struct of_device_id isl29043_dt_ids[] = {
-	{ .compatible = "intersil,isl29043", },
-	{}
-};
-
-#endif
 
 static int isl29043_probe(struct i2c_client *client,
 			  const struct i2c_device_id *id)
 {
-	int ret = 0;
-	int retval = 0;
+	int ret;
+	struct gpio_edge_desc *edge;
 
-#ifdef CONFIG_OF
-	retval = isl29043_probe_dt(client);
-	if (retval == -ENOMEM) {
-		dev_err(&client->dev,
-		"%s: Failed to alloc mem for isl29043_platform_data\n", __func__);
-		return retval;
-	} else if (retval == -EINVAL) {
-		kfree(client->dev.platform_data);
-		dev_err(&client->dev,
-			"%s: Probe device tree data failed\n", __func__);
-		return retval;
-	}
-
-	isl29043_dev.pdata = client->dev.platform_data;
-#else
-	isl29043_dev.pdata = client->dev.platform_data;
-	if (!isl29043_dev.pdata) {
-		dev_err(&client->dev, "%s: No platform data found\n", __func__);
-		return -EINVAL;
-	}
-#endif
 	isl29043_dev.pdata = (struct isl29043_platform_data *)
 		(client->dev.platform_data);
 	isl29043_dev.client = client;
 
-#ifdef CONFIG_OF
-	isl29043_dev.avdd = regulator_get(&client->dev, "avdd");
-#else
-	isl29043_dev.avdd = regulator_get(NULL, isl29043_dev.pdata.avdd_name);
-#endif
-
-	if (IS_ERR(isl29043_dev.avdd)) {
-		dev_err(&client->dev, "intersil sensor avdd power supply get failed\n");
-		goto err_regulator;
-	}
-	regulator_set_voltage(isl29043_dev.avdd, 2800000, 2800000);
-	if (regulator_enable(isl29043_dev.avdd)) {
-		dev_err(&client->dev, "intersil sensor regulator enable failed\n");
-		goto out;
-	}
-
-	if (!i2c_check_functionality(client->adapter,
-				     I2C_FUNC_SMBUS_BYTE |
-				     I2C_FUNC_SMBUS_BYTE_DATA |
-				     I2C_FUNC_SMBUS_WORD_DATA |
-				     I2C_FUNC_SMBUS_I2C_BLOCK)) {
-		dev_err(&client->dev, "client not i2c capable!\n");
-		ret = -EIO;
-		goto out;
-	}
-
-	if (i2c_smbus_read_byte(client) < 0) {
-		dev_err(&client->dev, "i2c_smbus_read_byte error!\n");
-		ret = -EIO;
-		goto out;
-	}
+	if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+		isl29043_dev.pdata->set_power(1);
 
 	INIT_WORK(&ps_int_work, ps_int_worker);
 	INIT_DELAYED_WORK(&als_input_work, isl29043_report_als_value);
@@ -633,7 +539,7 @@ static int isl29043_probe(struct i2c_client *client,
 	if (!isl29043_dev.input_dev_ps) {
 		ret = -ENOMEM;
 		dev_err(&client->dev, "input device allocate for ps failed\n");
-		goto out;
+		goto err_alloc_ps;
 	}
 
 	isl29043_dev.input_dev_als = input_allocate_device();
@@ -643,7 +549,7 @@ static int isl29043_probe(struct i2c_client *client,
 		goto err_alloc_als;
 	}
 
-	isl29043_dev.input_dev_ps->name = "ISL_proximity_sensor";
+	isl29043_dev.input_dev_ps->name = "ISL29043 Proximity sensor";
 	isl29043_dev.input_dev_ps->phys = "Proximity-sensor/input0";
 	isl29043_dev.input_dev_ps->id.bustype = BUS_I2C;
 	isl29043_dev.input_dev_ps->id.vendor = 0;
@@ -657,7 +563,7 @@ static int isl29043_probe(struct i2c_client *client,
 	input_set_abs_params(isl29043_dev.input_dev_ps,
 			     ABS_MISC, -100, 100, 0, 0);
 
-	isl29043_dev.input_dev_als->name = "ISL_light_sensor";
+	isl29043_dev.input_dev_als->name = "ISL29043 Ambient Light sensor";
 	isl29043_dev.input_dev_als->phys = "Light-sensor/input0";
 	isl29043_dev.input_dev_als->id.bustype = BUS_I2C;
 	isl29043_dev.input_dev_als->id.vendor = 0;
@@ -684,9 +590,8 @@ static int isl29043_probe(struct i2c_client *client,
 			"register als input device failed, ret = %d\n", ret);
 		goto err_register_als;
 	}
-	/* FIXME: add wakup func after gpio edge wakup framework is ready */
-	/*
-	if (isl29043_dev.pdata && isl29043_dev.pdata->wakup_gpio) {
+
+	if (isl29043_dev.pdata->wakup_gpio) {
 		device_set_wakeup_capable(&isl29043_dev.input_dev_ps->dev, 1);
 		INIT_WORK(&ps_wakeup_work, ps_wakeup_worker);
 		edge = kzalloc(sizeof(struct gpio_edge_desc), GFP_KERNEL);
@@ -719,8 +624,9 @@ static int isl29043_probe(struct i2c_client *client,
 		goto err_attribute_group;
 	}
 	disable_irq(client->irq);
-	regulator_disable(isl29043_dev.avdd);
-	goto out;
+	if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+		isl29043_dev.pdata->set_power(0);
+	return 0;
 
 err_attribute_group:
 err_request_irq:
@@ -733,9 +639,7 @@ err_register_ps:
 err_alloc_als:
 	input_free_device(isl29043_dev.input_dev_ps);
 	isl29043_dev.input_dev_ps = NULL;
-err_regulator:
-	regulator_put(isl29043_dev.avdd);
-out:
+err_alloc_ps:
 	return ret;
 }
 
@@ -764,7 +668,7 @@ static int isl29043_remove(struct i2c_client *client)
 }
 
 #ifdef CONFIG_PM
-static int isl29043_suspend(struct device *dev)
+static int isl29043_suspend(struct i2c_client *client, pm_message_t mesg)
 {
 	u8 val;
 
@@ -773,49 +677,45 @@ static int isl29043_suspend(struct device *dev)
 	if (isl29043_dev.ps_user_count > 0) {
 		if (device_may_wakeup(&isl29043_dev.input_dev_ps->dev) &&
 		    isl29043_dev.edge_ps_desc)
-			/* FIXME: wait for gpio edge support later */
-			; /* mmp_gpio_edge_add(isl29043_dev.edge_ps_desc); */
+			mmp_gpio_edge_add(isl29043_dev.edge_ps_desc);
 		else {
 			val = i2c_smbus_read_byte_data(isl29043_dev.client,
 						       CFG_REG);
 			val &= ~PROX_EN;
 			i2c_smbus_write_byte_data(isl29043_dev.client,
 						  CFG_REG, val);
-			regulator_disable(isl29043_dev.avdd);
+			if (isl29043_dev.pdata &&
+			    isl29043_dev.pdata->set_power)
+				isl29043_dev.pdata->set_power(0);
 			disable_irq(isl29043_dev.client->irq);
 		}
 	}
 
 	if (isl29043_dev.als_user_count > 0) {
-		mutex_unlock(&isl29043_dev.active_lock);
 		cancel_delayed_work_sync(&als_input_work);
-		mutex_lock(&isl29043_dev.active_lock);
 		val = i2c_smbus_read_byte_data(isl29043_dev.client, CFG_REG);
 		val &= ~ALS_EN;
 		i2c_smbus_write_byte_data(isl29043_dev.client, CFG_REG, val);
-		regulator_disable(isl29043_dev.avdd);
+		if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+			isl29043_dev.pdata->set_power(0);
 	}
 
 	mutex_unlock(&isl29043_dev.active_lock);
 	return 0;
 }
 
-static int isl29043_resume(struct device *dev)
+static int isl29043_resume(struct i2c_client *client)
 {
 	u8 val;
 
-	struct i2c_client *client = to_i2c_client(dev);
 	mutex_lock(&isl29043_dev.active_lock);
 	if (isl29043_dev.ps_user_count > 0) {
 		if (device_may_wakeup(&isl29043_dev.input_dev_ps->dev) &&
 		    isl29043_dev.edge_ps_desc)
-			/* FIXME: wait for gpio edge support later */
-			; /* mmp_gpio_edge_del(isl29043_dev.edge_ps_desc); */
+			mmp_gpio_edge_del(isl29043_dev.edge_ps_desc);
 		else {
-			if (regulator_enable(isl29043_dev.avdd)) {
-				dev_err(&client->dev, "intersil sensor avdd power supply get failed\n");
-				goto disable;
-			}
+			if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+				isl29043_dev.pdata->set_power(1);
 			enable_irq(isl29043_dev.client->irq);
 			val = i2c_smbus_read_byte_data(isl29043_dev.client,
 						       CFG_REG);
@@ -826,10 +726,8 @@ static int isl29043_resume(struct device *dev)
 	}
 
 	if (isl29043_dev.als_user_count > 0) {
-		if (regulator_enable(isl29043_dev.avdd)) {
-			dev_err(&client->dev, "intersil sensor avdd power supply get failed\n");
-			goto disable;
-		}
+		if (isl29043_dev.pdata && isl29043_dev.pdata->set_power)
+			isl29043_dev.pdata->set_power(1);
 		val = i2c_smbus_read_byte_data(isl29043_dev.client, CFG_REG);
 		val |= ALS_EN;
 		i2c_smbus_write_byte_data(isl29043_dev.client, CFG_REG, val);
@@ -841,9 +739,6 @@ static int isl29043_resume(struct device *dev)
 	atomic_set(&suspend_flag, 0);
 	mutex_unlock(&isl29043_dev.active_lock);
 	return 0;
-disable:
-	return 0;
-
 }
 #endif
 
@@ -852,17 +747,16 @@ static const struct i2c_device_id isl29043_id[] = {
 	{}
 };
 
-static SIMPLE_DEV_PM_OPS(isl29043_pm_ops, isl29043_suspend, isl29043_resume);
 static struct i2c_driver isl29043_driver = {
 	.driver = {
-		.name = "intersil,isl29043",
-		.owner = THIS_MODULE,
-		.of_match_table = of_match_ptr(isl29043_dt_ids),
-	#ifdef CONFIG_PM
-		.pm = &isl29043_pm_ops,
-	#endif
-	},
+		   .name = "isl29043",
+		   .owner = THIS_MODULE,
+		   },
 	.probe = isl29043_probe,
+#ifdef CONFIG_PM
+	.suspend = isl29043_suspend,
+	.resume = isl29043_resume,
+#endif
 	.remove = isl29043_remove,
 	.id_table = isl29043_id
 };

@@ -3,7 +3,6 @@
  *
  *  Copyright (C) 2013 Marvell
  *	Leo Song <liangs@marvell.com>
- *	Qiming Wu <wuqm@marvell.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -11,9 +10,9 @@
  */
 
 #include <linux/errno.h>
-#include <linux/module.h>
 #include <linux/devfreq.h>
 #include <linux/math64.h>
+#include <linux/device.h>
 #include "governor.h"
 
 
@@ -21,7 +20,7 @@
 #define DFSO_UPTHRESHOLD	(90)
 #define DFSO_DOWNDIFFERENCTIAL	(5)
 #define DFSO_MAX_UPTHRESHOLD	(100)
-#define MAX_TABLE_ITEM		(20)
+#define MAX_TABLE_ITEM		(8)
 
 static int devfreq_throughput_func(struct devfreq *df, unsigned long *freq)
 {
@@ -110,58 +109,111 @@ static int devfreq_throughput_func(struct devfreq *df, unsigned long *freq)
 	return 0;
 }
 
-static int devfreq_throughput_handler(struct devfreq *devfreq,
-				unsigned int event, void *data)
+
+static ssize_t threshold_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
 {
-	switch (event) {
-	case DEVFREQ_GOV_START:
-		devfreq_monitor_start(devfreq);
-		break;
+	struct devfreq *devfreq = to_devfreq(dev);
+	struct devfreq_throughput_data *data;
+	int rc = 0;
+	int i;
 
-	case DEVFREQ_GOV_STOP:
-		devfreq_monitor_stop(devfreq);
-		break;
+	mutex_lock(&devfreq->lock);
+	data = devfreq->data;
 
-	case DEVFREQ_GOV_INTERVAL:
-		devfreq_interval_update(devfreq, (unsigned int *)data);
-		break;
+	rc = sprintf(buf, "down_threshold = %u%%, up_threshold = %u%%\n",
+		data->upthreshold - data->downdifferential, data->upthreshold);
 
-	case DEVFREQ_GOV_SUSPEND:
-		devfreq_monitor_suspend(devfreq);
-		break;
+	rc += sprintf(buf + rc,
+			"  freq_point \t  down_level \t    up_level\n");
 
-	case DEVFREQ_GOV_RESUME:
-		devfreq_monitor_resume(devfreq);
-		break;
-
-	default:
-		break;
+	for (i = 0; i < data->table_len; i++) {
+		rc += sprintf(buf + rc, "%12d\t%12d\t%12d\n",
+			data->freq_table[i], data->throughput_table[i].down,
+			data->throughput_table[i].up);
 	}
 
-	return 0;
+	mutex_unlock(&devfreq->lock);
+
+	return rc;
 }
 
-static struct devfreq_governor devfreq_throughput = {
-	.name = "throughput",
-	.get_target_freq = devfreq_throughput_func,
-	.event_handler = devfreq_throughput_handler,
+static ssize_t threshold_store(struct device *dev,
+	struct device_attribute *attr,
+	const char *buf, size_t count)
+{
+	struct devfreq *devfreq = to_devfreq(dev);
+	struct devfreq_throughput_data *data;
+	int ret;
+	int i;
+	unsigned int up, down;
+
+	mutex_lock(&devfreq->lock);
+	data = devfreq->data;
+
+	ret = sscanf(buf, "%u,%u", &down, &up);
+	if (ret != 2 || up > DFSO_MAX_UPTHRESHOLD ||
+			down > up) {
+		dev_warn(dev, "input threshold error!\n");
+		mutex_unlock(&devfreq->lock);
+		return -EINVAL;
+	}
+
+	data->upthreshold = up;
+	data->downdifferential = up - down;
+	for (i = 0; i < data->table_len; i++) {
+		data->throughput_table[i].up =
+					up * data->freq_table[i] / 100;
+		data->throughput_table[i].down =
+					down * data->freq_table[i] / 100;
+	}
+	mutex_unlock(&devfreq->lock);
+	return count;
+}
+
+static ssize_t help_show(struct device *dev,
+	struct device_attribute *attr, char *buf)
+{
+	int rc = 0;
+
+	rc += sprintf(buf + rc, "Tips: echo xx,yy > threshold\n"
+			"to change down and up threshold, limit is 100\n"
+			"xx is the down level, yy is the up level\n\n");
+	return rc;
+}
+
+static DEVICE_ATTR(help, 0444,
+	help_show, NULL);
+
+static DEVICE_ATTR(threshold, 0644,
+	threshold_show, threshold_store);
+
+static struct attribute *dev_entries[] = {
+	&dev_attr_threshold.attr,
+	&dev_attr_help.attr,
+	NULL,
 };
 
-static int __init devfreq_throughput_init(void)
+static struct attribute_group throughput_attributes = {
+	.name	= "throughput",
+	.attrs	= dev_entries,
+};
+
+static int devfreq_throughput_init(struct devfreq *devfreq)
 {
-	return devfreq_add_governor(&devfreq_throughput);
+	return sysfs_create_group(&devfreq->dev.kobj,
+			&throughput_attributes);
 }
-subsys_initcall(devfreq_throughput_init);
 
-static void __exit devfreq_throughput_exit(void)
+static void devfreq_throughput_exit(struct devfreq *devfreq)
 {
-	int ret;
-
-	ret = devfreq_remove_governor(&devfreq_throughput);
-	if (ret)
-		pr_err("%s: failed remove governor %d\n", __func__, ret);
-
-	return;
+	sysfs_remove_group(&devfreq->dev.kobj, &throughput_attributes);
 }
-module_exit(devfreq_throughput_exit);
-MODULE_LICENSE("GPL");
+
+
+const struct devfreq_governor devfreq_throughput = {
+	.name = "throughput",
+	.get_target_freq = devfreq_throughput_func,
+	.init = devfreq_throughput_init,
+	.exit = devfreq_throughput_exit,
+};
