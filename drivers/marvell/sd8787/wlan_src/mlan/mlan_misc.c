@@ -58,7 +58,7 @@ extern t_u8 ac_to_tid[4][2];
 /** Custom IE mask for delete operation */
 #define	MLAN_CUSTOM_IE_DELETE_MASK      0
 /** Custom IE mask for create new index */
-#define MLAN_CUSTOM_IE_NEW_MASK      	0x8000
+#define MLAN_CUSTOM_IE_NEW_MASK         0x8000
 /** Custom IE header size */
 #define	MLAN_CUSTOM_IE_HDR_SIZE         (sizeof(custom_ie)-MAX_IE_SIZE)
 
@@ -600,7 +600,10 @@ wlan_get_info_debug_info(IN pmlan_adapter pmadapter,
 #endif
 		debug_info->mlan_processing = pmadapter->mlan_processing;
 		debug_info->mlan_rx_processing = pmadapter->mlan_rx_processing;
-
+		debug_info->rx_pkts_queued =
+			util_scalar_read(pmadapter->pmoal_handle,
+					 &pmadapter->rx_pkts_queued, MNULL,
+					 MNULL);
 		debug_info->mlan_adapter = pmadapter;
 		debug_info->mlan_adapter_size = sizeof(mlan_adapter);
 		debug_info->mlan_priv_num = pmadapter->priv_num;
@@ -914,11 +917,10 @@ wlan_delay_func(mlan_adapter * pmadapter, t_u32 delay, t_delay_unit u)
 	ENTER();
 
 	if (pcb->moal_udelay) {
-		if (u == SEC) {
+		if (u == SEC)
 			delay *= 1000000;
-		} else if (u == MSEC) {
+		else if (u == MSEC)
 			delay *= 1000;
-		}
 		pcb->moal_udelay(pmadapter->pmoal_handle, delay);
 	} else {
 
@@ -1150,9 +1152,8 @@ wlan_misc_ioctl_custom_ie_list(IN pmlan_adapter pmadapter,
 						 index);
 					/* if IE to delete is not found, return
 					   error */
-					if (ret == MLAN_STATUS_FAILURE) {
+					if (ret == MLAN_STATUS_FAILURE)
 						goto done;
-					}
 					index = ie_data->ie_index;
 					memset(pmadapter, ie_data, 0,
 					       sizeof(custom_ie) *
@@ -1267,9 +1268,8 @@ wlan_misc_ioctl_custom_ie_list(IN pmlan_adapter pmadapter,
 						 index);
 					/* if IE to delete is not found, return
 					   error */
-					if (ret == MLAN_STATUS_FAILURE) {
+					if (ret == MLAN_STATUS_FAILURE)
 						goto done;
-					}
 					memset(pmadapter, ie_data, 0,
 					       sizeof(custom_ie) *
 					       MAX_MGMT_IE_INDEX_TO_FW);
@@ -1535,7 +1535,7 @@ wlan_is_station_list_empty(mlan_private * priv)
 
 /**
  *  @brief This function will return the pointer to station entry in station list
- *  		table which matches the give mac address
+ *          table which matches the give mac address
  *
  *  @param priv    A pointer to mlan_private
  *  @param mac     mac address to find in station list table
@@ -1578,7 +1578,7 @@ wlan_get_station_entry(mlan_private * priv, t_u8 * mac)
 
 /**
  *  @brief This function will add a pointer to station entry in station list
- *  		table with the give mac address, if it does not exist already
+ *          table with the give mac address, if it does not exist already
  *
  *  @param priv    A pointer to mlan_private
  *  @param mac     mac address to find in station list table
@@ -1913,6 +1913,32 @@ wlan_is_ext_capa_support(mlan_private * pmpriv)
 }
 #endif
 
+/**
+ *  @brief Set hotspot enable/disable
+ *
+ *  @param pmadapter    A pointer to mlan_adapter structure
+ *  @param pioctl_req   A pointer to ioctl request buffer
+ *
+ *  @return             MLAN_STATUS_PENDING --success, otherwise fail
+ */
+mlan_status
+wlan_misc_hotspot_cfg(IN pmlan_adapter pmadapter, IN pmlan_ioctl_req pioctl_req)
+{
+	pmlan_private pmpriv = pmadapter->priv[pioctl_req->bss_index];
+	mlan_ds_misc_cfg *misc = (mlan_ds_misc_cfg *) pioctl_req->pbuf;
+	mlan_status ret = MLAN_STATUS_SUCCESS;
+
+	ENTER();
+
+	if (MLAN_ACT_GET == pioctl_req->action)
+		misc->param.hotspot_cfg = pmpriv->hotspot_cfg;
+	else if (MLAN_ACT_SET == pioctl_req->action)
+		pmpriv->hotspot_cfg = misc->param.hotspot_cfg;
+
+	LEAVE();
+	return ret;
+}
+
 #ifdef STA_SUPPORT
 /**
  *  @brief Add Extended Capabilities IE
@@ -2231,48 +2257,19 @@ wlan_radio_ioctl_ant_cfg(IN pmlan_adapter pmadapter,
 	mlan_private *pmpriv = pmadapter->priv[pioctl_req->bss_index];
 	mlan_ds_radio_cfg *radio_cfg = MNULL;
 	t_u16 cmd_action = 0;
-	mlan_ds_ant_cfg *ant_cfg = MNULL;
-	t_u16 *ant_cfg_1x1 = MNULL;
+	t_u16 *ant_cfg;
 
 	ENTER();
 
 	radio_cfg = (mlan_ds_radio_cfg *) pioctl_req->pbuf;
-	if (IS_STREAM_2X2(pmadapter->feature_control))
-		ant_cfg = &radio_cfg->param.ant_cfg;
 
 	if (pioctl_req->action == MLAN_ACT_SET) {
 		/* User input validation */
-		if (IS_STREAM_2X2(pmadapter->feature_control)) {
-			if (!ant_cfg->tx_antenna ||
-			    ant_cfg->tx_antenna & ~RF_ANTENNA_MASK(pmadapter->
-								   number_of_antenna))
-			{
-				PRINTM(MERROR, "Invalid antenna setting\n");
-				pioctl_req->status_code =
-					MLAN_ERROR_INVALID_PARAMETER;
-				ret = MLAN_STATUS_FAILURE;
-				goto exit;
-			}
-			if (ant_cfg->rx_antenna) {
-				if (ant_cfg->
-				    rx_antenna & ~RF_ANTENNA_MASK(pmadapter->
-								  number_of_antenna))
-				{
-					PRINTM(MERROR,
-					       "Invalid antenna setting\n");
-					pioctl_req->status_code =
-						MLAN_ERROR_INVALID_PARAMETER;
-					ret = MLAN_STATUS_FAILURE;
-					goto exit;
-				}
-			} else
-				ant_cfg->rx_antenna = ant_cfg->tx_antenna;
-		} else if ((!radio_cfg->param.antenna ||
-			    radio_cfg->param.
-			    antenna & ~RF_ANTENNA_MASK(pmadapter->
-						       number_of_antenna)) &&
-			   (radio_cfg->param.antenna != RF_ANTENNA_AUTO ||
-			    pmadapter->number_of_antenna <= 1)) {
+		if ((!radio_cfg->param.antenna ||
+		     radio_cfg->param.antenna & ~RF_ANTENNA_MASK(pmadapter->
+								 number_of_antenna))
+		    && (radio_cfg->param.antenna != RF_ANTENNA_AUTO ||
+			pmadapter->number_of_antenna <= 1)) {
 			PRINTM(MERROR, "Invalid antenna setting\n");
 			pioctl_req->status_code = MLAN_ERROR_INVALID_PARAMETER;
 			ret = MLAN_STATUS_FAILURE;
@@ -2284,17 +2281,13 @@ wlan_radio_ioctl_ant_cfg(IN pmlan_adapter pmadapter,
 
 	/* Cast it to t_u16, antenna mode for command
 	   HostCmd_CMD_802_11_RF_ANTENNA requires 2 bytes */
-	if (!IS_STREAM_2X2(pmadapter->feature_control))
-		ant_cfg_1x1 = (t_u16 *) & radio_cfg->param.antenna;
+	ant_cfg = (t_u16 *) & radio_cfg->param.antenna;
 
 	/* Send request to firmware */
 	ret = wlan_prepare_cmd(pmpriv,
 			       HostCmd_CMD_802_11_RF_ANTENNA,
 			       cmd_action,
-			       0,
-			       (t_void *) pioctl_req,
-			       (IS_STREAM_2X2(pmadapter->feature_control)) ?
-			       (t_void *) ant_cfg : (t_void *) ant_cfg_1x1);
+			       0, (t_void *) pioctl_req, (t_void *) ant_cfg);
 
 	if (ret == MLAN_STATUS_SUCCESS)
 		ret = MLAN_STATUS_PENDING;
@@ -2577,7 +2570,6 @@ wlan_rate_ioctl_set_rate_index(IN pmlan_adapter pmadapter,
 	mlan_status ret = MLAN_STATUS_FAILURE;
 	mlan_private *pmpriv = pmadapter->priv[pioctl_req->bss_index];
 	t_u16 bitmap_rates[MAX_BITMAP_RATES_SIZE];
-	int tx_mcs_supp = GET_TXMCSSUPP(pmadapter->usr_dev_mcs_support);
 
 	ENTER();
 
@@ -2597,16 +2589,6 @@ wlan_rate_ioctl_set_rate_index(IN pmlan_adapter pmadapter,
 		bitmap_rates[9] = 0x3FFF;
 	} else {
 		PRINTM(MINFO, "Rate index is %d\n", rate_index);
-		if ((rate_index > MLAN_RATE_INDEX_MCS7 &&
-		     rate_index <= MLAN_RATE_INDEX_MCS15) &&
-		    (tx_mcs_supp < 2)) {
-			PRINTM(MERROR,
-			       "HW don't support 2x2, rate_index=%d hw_mcs_supp=0x%x\n",
-			       rate_index, pmadapter->usr_dev_mcs_support);
-			pioctl_req->status_code = MLAN_ERROR_INVALID_PARAMETER;
-			LEAVE();
-			return MLAN_STATUS_FAILURE;
-		}
 		memset(pmadapter, bitmap_rates, 0, sizeof(bitmap_rates));
 		/* Bitmap of HR/DSSS rates */
 		if ((rate_index >= MLAN_RATE_INDEX_HRDSSS0) &&
