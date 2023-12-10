@@ -12,6 +12,7 @@
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 #include <plat/pxa3xx_bbm.h>
+#include <linux/module.h>
 #include <linux/slab.h>
 
 #define NEW_BBM_RELOC_PERCENTAGE	(2)
@@ -181,7 +182,7 @@ int page_search(struct mtd_info *mtd, int start_page, int end_page,
 
 	cur_page = (direction == ORDER_POSITIVE) ? end_page : start_page;
 	while (start_page <= end_page) {
-		ret = mtd->read(mtd, (loff_t)cur_page * mtd->writesize,
+		ret = mtd_read(mtd, (loff_t)cur_page * mtd->writesize,
 				mtd->writesize, &retlen, buf);
 		header = *(unsigned int *)buf & mask;
 		if (!ret && header == indicator) {
@@ -303,7 +304,7 @@ static int sync_pxa3xx_bbt(struct mtd_info *mtd, loff_t ofs)
 		instr.callback = pxa3xx_bbm_callback;
 
 		should_reloc = 0;
-		mtd->erase(mtd, &instr);
+		mtd_erase(mtd, &instr);
 		should_reloc = 1;
 		if (erase_success)
 			break;
@@ -409,7 +410,7 @@ int pxa3xx_update_bbt(struct mtd_info *mtd, loff_t offs)
 			return 0;
 		}
 
-		ret = mtd->write(mtd, offset, mtd->writesize, &retlen, buf);
+		ret = mtd_write(mtd, offset, mtd->writesize, &retlen, buf);
 	}
 
 ERR_EXIT:
@@ -624,7 +625,7 @@ static int scan_fbbt_part(struct mtd_info *mtd, int block, void *buf, int flag)
 
 		offset = ((uint64_t)block << mtd->erasesize_shift)
 			+ (page << mtd->writesize_shift);
-		ret = mtd->read(mtd, offset, mtd->writesize, &retlen, buf);
+		ret = mtd_read(mtd, offset, mtd->writesize, &retlen, buf);
 
 		/* found FBBT */
 		if (!ret && *(unsigned int *)buf == PXA_NEW_BBM_HEADER) {
@@ -727,7 +728,7 @@ int pxa3xx_scan_bbt(struct mtd_info *mtd)
 		if (!buf)
 			return -ENOMEM;
 
-		ret = mtd->read(mtd, mtd->erasesize - mtd->writesize,
+		ret = mtd_read(mtd, mtd->erasesize - mtd->writesize,
 				mtd->writesize, &retlen, buf);
 
 		/* This flash chip is using legacy BBM */
@@ -776,9 +777,9 @@ static int checkbad(struct mtd_info *mtd, loff_t ofs)
 	ops.len		= 2;
 	ops.datbuf	= NULL;
 	ops.oobbuf	= (uint8_t *)&bad_mark;
-	ops.mode	= (mtd_oob_mode_t)MTD_OOB_PLACE;
+	ops.mode	= MTD_OPS_PLACE_OOB;
 
-	mtd->read_oob(mtd, ofs, &ops);
+	mtd_read_oob(mtd, ofs, &ops);
 	if ((bad_mark & 0xFF) != 0xFF)
 		return 1;
 	else
@@ -908,7 +909,7 @@ static int recover_legacy_bbm(struct mtd_info *mtd, int backup)
 			return -ENOMEM;
 		}
 		printk(KERN_INFO "Ready to read..");
-		mtd->read(mtd, 0, backup_size, &retlen, buf);
+		mtd_read(mtd, 0, backup_size, &retlen, buf);
 	}
 
 	instr.addr = 0;
@@ -917,7 +918,7 @@ static int recover_legacy_bbm(struct mtd_info *mtd, int backup)
 	printk(KERN_INFO "erasing..");
 
 	should_reloc = 0;
-	mtd->erase(mtd, &instr);
+	mtd_erase(mtd, &instr);
 	should_reloc = 1;
 	if (!erase_success) {
 		printk(KERN_ERR "erase block 0 failed!!!\n");
@@ -926,7 +927,7 @@ static int recover_legacy_bbm(struct mtd_info *mtd, int backup)
 
 	if (backup) {
 		printk(KERN_INFO "write back..");
-		mtd->write(mtd, 0, backup_size, &retlen, buf);
+		mtd_write(mtd, 0, backup_size, &retlen, buf);
 		kfree(buf);
 	}
 
@@ -1022,7 +1023,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 			}
 			instr.addr = (uint64_t)boot_block
 					<< mtd->erasesize_shift;
-			ret = mtd->read(mtd, instr.addr, mtd->erasesize,
+			ret = mtd_read(mtd, instr.addr, mtd->erasesize,
 					&retlen, backup_buf);
 			if (ret) {
 				printk(KERN_ERR "Cannot backup block %d!!\n",
@@ -1035,7 +1036,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 					mtd->writesize, 0xff, mtd->writesize);
 
 			should_reloc = 0;
-			mtd->erase(mtd, &instr);
+			mtd_erase(mtd, &instr);
 			should_reloc = 1;
 			if (!erase_success) {
 				printk(KERN_ERR "erase %llx failed!!\n",
@@ -1043,7 +1044,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 				failed = 1;
 				continue;
 			} else {
-				ret = mtd->write(mtd, instr.addr,
+				ret = mtd_write(mtd, instr.addr,
 					mtd->writesize * PXA_BEGIN_SLOT,
 						&retlen, backup_buf);
 				if (ret) {
@@ -1076,7 +1077,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 				instr.addr = (uint64_t)block
 						<< mtd->erasesize_shift;
 				should_reloc = 0;
-				mtd->erase(mtd, &instr);
+				mtd_erase(mtd, &instr);
 				should_reloc = 1;
 				if (!erase_success) {
 					printk(KERN_ERR "Erase %llx failed\n",
@@ -1087,14 +1088,14 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 					ofs = (uint64_t)block
 						<< mtd->erasesize_shift;
 					if (rbbt == -1) {
-						ret = mtd->write(mtd, ofs,
+						ret = mtd_write(mtd, ofs,
 						      mtd->writesize, &retlen,
 						      (void *)new_bbm->rbbt);
 						if (ret)
 							continue;
 						rbbt = block;
 					} else if (rbbt_back == -1) {
-						ret = mtd->write(mtd, ofs,
+						ret = mtd_write(mtd, ofs,
 						      mtd->writesize, &retlen,
 						      (void *)new_bbm->rbbt);
 						if (ret)
@@ -1137,7 +1138,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 						<< mtd->erasesize_shift);
 
 			printk(KERN_INFO "\nBegin to write main block..\n");
-			ret = mtd->write(mtd, ofs, mtd->writesize, &retlen,
+			ret = mtd_write(mtd, ofs, mtd->writesize, &retlen,
 					(void *)fbbt);
 			if (ret) {
 				printk(KERN_ERR "Write fbbt failed at %llx\n",
@@ -1149,7 +1150,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 			ofs = ((PXA_BEGIN_SLOT + 1) << mtd->writesize_shift)
 				+ ((uint64_t)new_bbm->main_block
 						<< mtd->erasesize_shift);
-			ret = mtd->write(mtd, ofs, mtd->writesize, &retlen,
+			ret = mtd_write(mtd, ofs, mtd->writesize, &retlen,
 					(void *)part);
 			if (ret) {
 				printk(KERN_ERR "Write part failed at %llx\n",
@@ -1163,7 +1164,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 						<< mtd->erasesize_shift);
 			len = mtd->erasesize -
 				(mtd->writesize*(PXA_BEGIN_SLOT + 2));
-			ret = mtd->write(mtd, ofs, len, &retlen, backup_buf
+			ret = mtd_write(mtd, ofs, len, &retlen, backup_buf
 				+ (mtd->writesize * (PXA_BEGIN_SLOT + 2)));
 			if (ret) {
 				printk(KERN_ERR "restore obm part failed!!\n");
@@ -1187,7 +1188,7 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 	 */
 	if (new_bbm->back_block == -1) {
 		ofs = (uint64_t)new_bbm->main_block << mtd->erasesize_shift;
-		ret = mtd->read(mtd, ofs, mtd->erasesize, &retlen, backup_buf);
+		ret = mtd_read(mtd, ofs, mtd->erasesize, &retlen, backup_buf);
 		if (ret) {
 			printk(KERN_ERR "Cannot load main boot block!!\n");
 			return -EFAULT;
@@ -1202,13 +1203,13 @@ static int recover_new_bbm(struct mtd_info *mtd, struct reloc_item * item,
 					|| boot_part_bad(mtd, instr.addr))
 				continue;
 
-			ret = mtd->erase(mtd, &instr);
+			ret = mtd_erase(mtd, &instr);
 			if (!ret) {
 				printk(KERN_INFO "Got backup block at "
 						"block %d\n", block);
 				printk(KERN_INFO "\nBegin to write backup "
 						"block..\n");
-				ret = mtd->write(mtd, instr.addr,
+				ret = mtd_write(mtd, instr.addr,
 					mtd->erasesize, &retlen, backup_buf);
 				if (ret) {
 					printk("Failed to backup to %llx\n",
