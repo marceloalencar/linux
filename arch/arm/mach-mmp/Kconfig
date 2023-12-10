@@ -2,16 +2,6 @@ if ARCH_MMP
 
 menu "Marvell PXA168/910/MMP2 Implmentations"
 
-config MACH_MMP_DT
-	bool "Support MMP2 platforms from device tree"
-	select CPU_PXA168
-	select CPU_PXA910
-	select USE_OF
-	help
-	  Include support for Marvell MMP2 based platforms using
-	  the device tree. Needn't select any other machine while
-	  MACH_MMP_DT is enabled.
-
 config MACH_ASPENITE
 	bool "Marvell's PXA168 Aspenite Development Board"
 	select CPU_PXA168
@@ -108,11 +98,81 @@ config CPU_PXA910
 	help
 	  Select code specific to PXA910
 
+config CPU_PXA988
+	bool
+	select CPU_CA9MP
+	select SOC_LOCAL_TIMERS
+	select MIGHT_HAVE_CACHE_L2X0
+	select ARCH_PROVIDES_UDELAY
+	select ARM_HAS_SG_CHAIN
+	select EOF_FC_WORKAROUND
+	select DISP_DFC
+	select CORESIGHT_SUPPORT
+	select BOOST_SUPPORT
+	select SMP_HARDLOCKUP_DETECTOR
+	help
+	  Say 'Y' here if you want to support the Marvell pxa988-base
+	  platforms.
+	  The PXA988 is an SoC with dual-core Cotex-A9 and comunication
+	  processor, code name "Emei".
+
+config CPU_PXA1088
+	bool
+	select CPU_CA7MP
+	select ARCH_PROVIDES_UDELAY
+	select ARM_HAS_SG_CHAIN
+	select EOF_FC_WORKAROUND
+	select DISP_DFC
+	select CORESIGHT_SUPPORT
+	select DDR_FC_HARDWARE
+	select BOOST_SUPPORT
+	select SMP_HARDLOCKUP_DETECTOR
+	help
+	  Say 'Y' here if you want to support the Marvell pxa1088-base
+	  platforms.
+	  The PXA1088 is an SoC with quad-core Cotex-A7 and comunication
+	  processor, code name "Helan".
+
 config CPU_MMP2
 	bool
 	select CPU_PJ4
 	help
 	  Select code specific to MMP2. MMP2 is ARMv7 compatible.
+
+config CPU_MMP3
+	bool
+	select CACHE_TAUROS3
+	select CPU_PJ4B
+	select ARM_GIC
+	select HAVE_SMP
+	select LOCAL_TIMERS if SMP
+	help
+	  Select code specific to MMP3. MMP3 is ARMv7 compatible, and support SMP.
+
+config CPU_EDEN
+	bool
+	select CPU_CA7MP
+	select ARCH_PROVIDES_UDELAY
+	select ARM_HAS_SG_CHAIN
+	help
+	  Support for EDEN processors based on the ARM Cortex-A7 MP CPU.
+	  Select code specific to EDEN
+
+config CPU_CA9MP
+	bool
+	select CPU_V7
+	select ARM_GIC
+	select HAVE_SMP
+	help
+	  Select code specific to Cortex A9
+
+config CPU_CA7MP
+	bool
+	select CPU_V7
+	select ARM_GIC
+	select HAVE_SMP
+	help
+	  Select code specific to Cortex A7
 
 config USB_EHCI_MV_U2O
         bool "EHCI support for PXA USB OTG controller"

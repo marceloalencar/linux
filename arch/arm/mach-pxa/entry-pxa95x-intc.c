@@ -12,6 +12,7 @@
 
 #include <mach/regs-intc.h>
 #include <asm/irq.h>
+#include <linux/io.h>
 
 /* bit31 of ICHP - valid IRQ */
 #define ICHP_VALID_IRQ   0x80000000

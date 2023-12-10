@@ -206,8 +206,10 @@ struct devfreq {
 
 	unsigned long min_freq;
 	unsigned long max_freq;
-	struct notifier_block qos_nb;
+	struct notifier_block qos_min_nb;
+	struct notifier_block qos_max_nb;
 	unsigned long qos_min_freq;
+	unsigned long qos_max_freq;
 	bool qos_use_max;
 };
 
@@ -258,7 +260,9 @@ struct devfreq_simple_ondemand_data {
 };
 #endif
 
-#if IS_ENABLED(CONFIG_DEVFREQ_GOV_THROUGHPUT)
+#ifdef CONFIG_DEVFREQ_GOV_THROUGHPUT
+extern const struct devfreq_governor devfreq_throughput;
+
 struct throughput_threshold {
 	unsigned int up;
 	unsigned int down;
@@ -304,6 +308,13 @@ static int devfreq_unregister_opp_notifier(struct device *dev,
 {
 	return -EINVAL;
 }
+
+static void devfreq_set_freq_table(struct devfreq *devfreq,
+				   struct devfreq_frequency_table *table)
+{
+	return;
+}
+
 
 #define devfreq_powersave	NULL
 #define devfreq_performance	NULL

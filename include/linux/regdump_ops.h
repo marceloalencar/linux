@@ -25,7 +25,7 @@ struct regdump_ops {
 	struct list_head	node;
 	const char		*dev_name;
 	int			enable;
-	void __iomem		*base;
+	unsigned long		base;
 	void			*buffer;
 
 	struct regdump_region	*regions;
@@ -37,7 +37,7 @@ extern int dump_reg_to_mem(void);
 extern int dump_reg_to_console(void);
 extern int register_regdump_ops(struct regdump_ops *ops);
 extern int unregister_regdump_ops(struct regdump_ops *ops);
-static inline int regdump_cond_true(struct regdump_ops *ops)
+static int inline regdump_cond_true(struct regdump_ops *ops)
 {
 	return 1;
 }
