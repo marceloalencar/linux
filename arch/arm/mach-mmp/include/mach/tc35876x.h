@@ -10,11 +10,14 @@
 #ifndef __MACH_TC35876x_H
 #define __MACH_TC35876x_H
 
+#include <mach/pxa988.h>
+#include <mach/pxa168fb.h>
 struct tc35876x_platform_data {
 	int id;
 	int id_reg;
 	int (*platform_init) (void);
 };
+#define Vx5B3D_MIPI_MERGE
 
 #define TC358765_CHIPID         0x6500
 #define TC358765_CHIPID_REG     0x0580
@@ -47,6 +50,7 @@ struct tc35876x_platform_data {
 #define LVMX2023				0x0494
 #define LVMX2427				0x0498
 #define LVCFG					0x049c
+#define LVPHY0					0x04A0
 /*DSI PPI Layer Registers*/
 #define PPI_BUSYPPI				0x0108
 /*DSI Protocol Layer Regsters*/
@@ -60,6 +64,10 @@ struct tc35876x_platform_data {
 #define DSIERRCNT				0x0300
 /*System Registers*/
 #define SYSSTAT					0x0500
+#define SYSRST					0x0504
+/*GPIO registers*/
+#define GPIOC					0x0520
+#define GPIOO					0x0524
 /*Chip/Rev Registers*/
 #define IDREG					0x0580
 
@@ -96,4 +104,48 @@ extern int tc35876x_write32(u16 reg, u32 val);
 extern int tc35876x_write16(u16 reg, u16 val);
 extern int tc35876x_read16(u16 reg, u16 *pval);
 extern int tc35876x_read32(u16 reg, u32 *pval);
+/*For Quicklogic mipi2lvds brige*/
+extern int vx5d3b_mipi_write(struct pxa168fb_info *fbi, u32 address, u32 value, u32 data_size);
+extern int vx5d3b_i2c_read(u32 addr, u32 *val, u32 data_size) ;
+extern int vx5d3b_i2c_release(void);
+extern struct pxa168fb_info *fbi_global;
+extern struct Vx5d3b_cabc_info *g_vx5d3b;
+extern unsigned int system_rev;
+
+/**************************************************
+*		VX5B3DX MACRO FOR I2C			*
+***************************************************/
+
+#define CONTROL_BYTE_DCS       (0x08u)
+#define CONTROL_BYTE_GEN       (0x09u)
+#define CONTROL_BYTE_I2C_RELEASE (0x0u)
+#define Vx5D3B_I2C_RELEASE  {\
+		CONTROL_BYTE_I2C_RELEASE, \
+}
+
+#define GEN_QL_CSR_OFFSET_LENGTH  {\
+		CONTROL_BYTE_GEN, \
+        0x29,  /* Data ID */\
+        0x05,  /* Vendor Id 1 */\
+        0x01,  /* Vendor Id 2 */\
+        0x41,  /* Vendor Unique Command */\
+        0x00,  /* Address LS */\
+        0x00,  /* Address MS */\
+        0x00,  /* Length LS */\
+        0x00,  /* Length MS */\
+    }
+
+#define GEN_QL_CSR_WRITE  {\
+		CONTROL_BYTE_GEN, \
+        0x29,  /* Data ID */\
+        0x05,  /* Vendor Id 1 */\
+        0x01,  /* Vendor Id 2 */\
+        0x40,  /* Vendor Unique Command */\
+        0x00,  /* Address LS */\
+        0x00,  /* Address MS */\
+        0x00,  /* data LS */\
+	0x00, \
+	0x00, \
+        0x00,  /* data MS */\
+    }
 #endif
