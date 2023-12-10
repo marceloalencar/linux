@@ -16,26 +16,22 @@
 #include <linux/module.h>
 #include <linux/io.h>
 #include <linux/clk.h>
-#include <linux/clk-private.h>
 #include <linux/sched.h>
 #include <linux/semaphore.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
-#include <linux/uio_hantro.h>
-#include <linux/of.h>
-#include <linux/of_device.h>
-#include <linux/pm_qos.h>
+
+#include <mach/hardware.h>
+#include <mach/soc_hantro.h>
 
 #define UIO_HANTRO_VERSION	"build-001"
 
 #ifdef HANTRO_DEBUG
 #undef PDEBUG
-#define PDEBUG(fmt, args...) pr_info("uio_hantro: " fmt, ## args)
+#define PDEBUG(fmt, args...) printk( KERN_INFO "uio_hantro: " fmt, ## args)
 #else
 #define PDEBUG(fmt, args...)  /* not debugging: nothing */
 #endif
-
-#define ENC_IO_SIZE (240 * 4)	/* bytes */
 
 static const int dec_hw_id[] = { 0x8190, 0x8170, 0x9170, 0x9190, 0x6731 };
 static const int enc_hw_id[] = { 0x6280, 0x7280, 0x8270, 0x8290, 0x4831 };
@@ -47,32 +43,6 @@ static struct vpu_instance enc_ins_arr[MAX_NUM_ENCINS];
 
 /* protect dec/pp/enc shared hw resource such as power*/
 static DEFINE_MUTEX(hw_mutex);
-
-/* semaphore to protect dfc and HW access */
-static DEFINE_SEMAPHORE(dec_sema);
-static DEFINE_SEMAPHORE(pp_sema);
-static DEFINE_SEMAPHORE(enc_sema);
-
-int vpu_dfc_lock(struct clk *clk, unsigned int lock)
-{
-	int ret = 0;
-	if (!strcmp("vpu_decoder", clk->name)) {
-		if (lock) {
-			ret = down_interruptible(&dec_sema);
-			ret = down_interruptible(&pp_sema);
-		} else {
-			up(&pp_sema);
-			up(&dec_sema);
-		}
-	} else if (!strcmp("vpu_encoder", clk->name)) {
-		if (lock)
-			ret = down_interruptible(&enc_sema);
-		else
-			up(&enc_sema);
-	}
-
-	return ret;
-}
 
 static struct vpu_instance *__get_ins_arr(struct vpu_dev *vdev)
 {
@@ -112,31 +82,33 @@ static int hantro_check_hw(struct vpu_dev *vdev)
 	while (retry_cnt++ < HW_DET_RETRY) {
 		pr_info("%s, %d time...\n", __func__, retry_cnt);
 		hw_id = readl(vdev->reg_base);
-		pr_info("%s, HW ID=0x%lx\n", __func__, hw_id);
+		printk(KERN_INFO "%s, HW ID=0x%lx\n", __func__, hw_id);
 
 		hw_id = (hw_id >> 16) & 0xFFFF;   /* product version only */
 
 		if ((vdev->codec_type == HANTRO_DEC) ||
 				(vdev->codec_type == HANTRO_PP)) {
 			num_hw = sizeof(dec_hw_id) / sizeof(*dec_hw_id);
-			while (num_hw--) {
-				if (hw_id == dec_hw_id[num_hw]) {
-					pr_info("hx170dec: HW found\n");
+			while(num_hw--)
+			{
+				if(hw_id == dec_hw_id[num_hw]) {
+					printk(KERN_INFO "hx170dec: HW found\n");
 					goto out;
 				}
 			}
 		} else if (vdev->codec_type == HANTRO_ENC) {
 			num_hw = sizeof(enc_hw_id) / sizeof(*enc_hw_id);
-			while (num_hw--) {
-				if (hw_id == enc_hw_id[num_hw]) {
-					pr_info("hx280enc: HW found\n");
+			while(num_hw--)
+			{
+				if(hw_id == enc_hw_id[num_hw]) {
+					printk(KERN_INFO "hx280enc: HW found\n");
 					goto out;
 				}
 			}
 		}
 	}
-	pr_err("%s: No Compatible HW found at 0x%ld\n", __func__,
-			(unsigned long)vdev->uio_info.mem[0].addr);
+	pr_err("%s: No Compatible HW found at 0x%x\n", __func__,
+			vdev->uio_info.mem[0].addr);
 	ret = -ENODEV;
 
 out:
@@ -147,41 +119,14 @@ static int hantro_reset(struct vpu_dev *vdev)
 {
 	int i;
 
-	if (!atomic_read(&vdev->clk_on))
-		return 0;
-
-	if ((vdev->codec_type == HANTRO_DEC) ||
-			(vdev->codec_type == HANTRO_PP)) {
+	if ((vdev->codec_type == HANTRO_DEC) || (vdev->codec_type == HANTRO_PP)) {
 		writel(0, vdev->reg_base + 0x04);
 		for (i = 4; i < vdev->uio_info.mem[0].size; i += 4)
 			writel(0, vdev->reg_base + i);
 	} else if (vdev->codec_type == HANTRO_ENC) {
 		writel(0, vdev->reg_base + 0x38);
-		for (i = 4; i < ENC_IO_SIZE; i += 4)
+		for(i = 4; i < vdev->uio_info.mem[0].size; i += 4)
 			writel(0, vdev->reg_base + i);
-	}
-
-	return 0;
-}
-
-static int hantro_cleanup(struct vpu_dev *vdev)
-{
-	if (!atomic_read(&vdev->clk_on))
-		return 0;
-
-	switch (vdev->codec_type) {
-	case HANTRO_DEC:
-		writel(0, vdev->reg_base + 0x04);
-		break;
-	case HANTRO_PP:
-		writel(0, vdev->reg_base + 0xF0);
-		break;
-	case HANTRO_ENC:
-		writel(0, vdev->reg_base + 0x38);
-		writel(0, vdev->reg_base + INT_REG_ENC);
-		break;
-	default:
-		return -ENODEV;
 	}
 
 	return 0;
@@ -189,19 +134,7 @@ static int hantro_cleanup(struct vpu_dev *vdev)
 
 static void vpu_lock_init(struct vpu_dev *vdev)
 {
-	switch (vdev->codec_type) {
-	case HANTRO_DEC:
-		vdev->sema = &dec_sema;
-		break;
-	case HANTRO_PP:
-		vdev->sema = &pp_sema;
-		break;
-	case HANTRO_ENC:
-		vdev->sema = &enc_sema;
-		break;
-	default:
-		return;
-	}
+	sema_init(vdev->sema, 1);
 }
 
 static int vpu_lock(unsigned long ms, struct vpu_dev *vdev)
@@ -230,24 +163,24 @@ static int vpu_unlock(struct vpu_dev *vdev)
 
 static int vpu_clk_on(struct vpu_dev *vdev)
 {
-	if ((NULL != vdev->clk) &&
-		!atomic_read(&vdev->clk_on)) {
-		clk_prepare_enable(vdev->clk);
-		atomic_set(&vdev->clk_on, 1);
+	if ((vdev->clk_count == 0) && (NULL != vdev->clk)) {
+		clk_enable(vdev->clk);
+		vdev->clk_count = 1;
 	}
 
-	PDEBUG("%s, dev_type = %d\n", __func__, vdev->codec_type);
+	PDEBUG("%s, clock enable\n", __func__);
 
 	return 0;
 }
 
 static int vpu_clk_off(struct vpu_dev *vdev)
 {
-	if ((NULL != vdev->clk) &&
-		atomic_cmpxchg(&vdev->clk_on, 1, 0))
-		clk_disable_unprepare(vdev->clk);
+	if (vdev->clk_count && (NULL != vdev->clk)) {
+		clk_disable(vdev->clk);
+		vdev->clk_count = 0;
+	}
 
-	PDEBUG("%s, dev_type = %d\n", __func__, vdev->codec_type);
+	PDEBUG("%s, clock disable\n", __func__);
 
 	return 0;
 }
@@ -255,10 +188,13 @@ static int vpu_clk_off(struct vpu_dev *vdev)
 static int vpu_power_on(struct vpu_dev *vdev)
 {
 	mutex_lock(&hw_mutex);
-	if (!atomic_cmpxchg(&vdev->power_on, 0, 1))
+
+	if (vdev->power_count == 0) {
 		hantro_power_switch(1);
+		vdev->power_count = 1;
+	}
 	mutex_unlock(&hw_mutex);
-	PDEBUG("%s, dev_type = %d\n", __func__, vdev->codec_type);
+	PDEBUG("%s, power on\n", __func__);
 
 	return 0;
 }
@@ -266,10 +202,12 @@ static int vpu_power_on(struct vpu_dev *vdev)
 static int vpu_power_off(struct vpu_dev *vdev)
 {
 	mutex_lock(&hw_mutex);
-	if (atomic_cmpxchg(&vdev->power_on, 1, 0))
+	if (vdev->power_count) {
 		hantro_power_switch(0);
+		vdev->power_count = 0;
+	}
 	mutex_unlock(&hw_mutex);
-	PDEBUG("%s, dev_type = %d\n", __func__, vdev->codec_type);
+	PDEBUG("%s, power off\n", __func__);
 
 	return 0;
 }
@@ -353,7 +291,6 @@ static int vpu_release(struct uio_info *info, struct inode *inode,
 	mutex_lock(&vdev->mutex);
 	if (vi->got_sema) {
 		pr_err("%s, instance still got semaphore!!!\n", __func__);
-		hantro_cleanup(vdev);
 		vpu_unlock(vdev);
 		vi->got_sema = 0;
 	}
@@ -377,11 +314,6 @@ static irqreturn_t vpu_func_irq_handler(int irq, struct uio_info *dev_info)
 	u32 irq_status_dec, irq_status_pp, irq_status_enc;
 
 	spin_lock_irqsave(&vdev->lock, flags);
-
-	if (!atomic_read(&vdev->clk_on)) {
-		spin_unlock_irqrestore(&vdev->lock, flags);
-		return IRQ_NONE;
-	}
 
 	if (vdev->codec_type == HANTRO_DEC) {
 		irq_status_dec = readl(vdev->reg_base + INT_REG_DEC);
@@ -453,34 +385,30 @@ static int vpu_ioctl(struct uio_info *info, unsigned int cmd,
 		mutex_unlock(&vdev->mutex);
 		break;
 	case HANTRO_CMD_LOCK:
+		mutex_lock(&vdev->mutex);
 		if (vi->got_sema == 0) {
 			ret = vpu_lock(arg, vdev);
-			uio_event_sync(listener);
 			if (ret == 0)
 				vi->got_sema = 1;
 		}
+		mutex_unlock(&vdev->mutex);
 		break;
 	case HANTRO_CMD_UNLOCK:
+		mutex_lock(&vdev->mutex);
 		if (vi->got_sema) {
 			ret = vpu_unlock(vdev);
 			vi->got_sema = 0;
 		}
+		mutex_unlock(&vdev->mutex);
 		break;
 	case HANTRO_CMD_GET_INS_ID:
 		ins_id = vi->id;
 		if (copy_to_user(argp, &ins_id, sizeof(ins_id))) {
-			pr_err("%s, copy to user error!\n", __func__);
-			ret = -EFAULT;
-		}
-		break;
-	case HANTRO_CMD_QUERY_CAP:
-		if (copy_to_user(argp, &vdev->hw_cap, sizeof(vdev->hw_cap))) {
-			pr_err("%s, copy to user error!\n", __func__);
+			pr_err("copy to user error!");
 			ret = -EFAULT;
 		}
 		break;
 	default:
-		ret = -EFAULT;
 		break;
 	}
 
@@ -493,17 +421,6 @@ static int vpu_probe(struct platform_device *pdev)
 	struct vpu_dev *vdev;
 	int ret = 0, i, max_ins;
 	int irq_num;
-	int codec_type;
-	int capacity;
-	struct device_node *np = pdev->dev.of_node;
-
-	if (!np)
-		return -EINVAL;
-	if (of_property_read_u32(np, "marvell,codec-type", &codec_type))
-		return -EINVAL;
-
-	if (of_property_read_u32(np, "marvell,hw-capacity", &capacity))
-		return -EINVAL;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res) {
@@ -523,11 +440,18 @@ static int vpu_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
-	if (codec_type == HANTRO_ENC)
-		vdev->clk = clk_get(&pdev->dev, "VPU_ENC_CLK");
-	else
-		vdev->clk = clk_get(&pdev->dev, "VPU_DEC_CLK");
+	vdev->sema = kzalloc(sizeof(struct semaphore), GFP_KERNEL);
+	if (!vdev->sema) {
+		dev_err(&pdev->dev, "vpu_dev->sema: out of memory!!!\n");
+		ret = -ENOMEM;
+		goto err_sema;
+	}
 
+	if (pdev->id == HANTRO_ENC) {
+		vdev->clk = clk_get(&pdev->dev, "VPU_ENC_CLK");
+	} else {
+		vdev->clk = clk_get(&pdev->dev, "VPU_DEC_CLK");
+	}
 	if (IS_ERR(vdev->clk)) {
 		dev_err(&pdev->dev, "cannot get VPU clock!!!\n");
 		ret = PTR_ERR(vdev->clk);
@@ -535,7 +459,7 @@ static int vpu_probe(struct platform_device *pdev)
 	}
 
 	vdev->reg_base = (void *)ioremap_nocache(res->start,
-		resource_size(res));
+		res->end - res->start + 1);
 	if (!vdev->reg_base) {
 		dev_err(&pdev->dev, "can't remap VPU registers!!!\n");
 		ret = -ENOMEM;
@@ -547,20 +471,19 @@ static int vpu_probe(struct platform_device *pdev)
 	spin_lock_init(&vdev->lock);
 
 	/* DEC: 0, PP: 1, ENC: 2 */
-	vdev->codec_type = codec_type;
-	pr_info("%s, vdev->codec_type = %d\n", __func__, vdev->codec_type);
+	vdev->codec_type = pdev->id;
 	vdev->flags = 0;
-	atomic_set(&vdev->power_on, 0);
-	atomic_set(&vdev->clk_on, 0);
+	vdev->power_count = 0;
+	vdev->clk_count = 0;
 	vdev->ins_cnt = 0;
-	vdev->hw_cap = capacity;
 
+	printk(KERN_INFO "%s, pdev-id:%d\n", __func__, pdev->id);
 	vdev->uio_info.name = UIO_HANTRO_NAME;
 	vdev->uio_info.version = UIO_HANTRO_VERSION;
 	vdev->uio_info.mem[0].internal_addr = (void __iomem *)vdev->reg_base;
 	vdev->uio_info.mem[0].addr = res->start;
 	vdev->uio_info.mem[0].memtype = UIO_MEM_PHYS;
-	vdev->uio_info.mem[0].size = resource_size(res);
+	vdev->uio_info.mem[0].size = res->end - res->start + 1;
 
 	vdev->uio_info.irq_flags = IRQF_SHARED;
 	vdev->uio_info.irq = irq_num;
@@ -606,6 +529,8 @@ err_uio_register:
 err_reg_base:
 	clk_put(vdev->clk);
 err_clk:
+	kfree(vdev->sema);
+err_sema:
 	kfree(vdev);
 
 	return ret;
@@ -620,6 +545,7 @@ static int vpu_remove(struct platform_device *pdev)
 
 	clk_put(vdev->clk);
 
+	kfree(vdev->sema);
 	kfree(vdev);
 
 	return 0;
@@ -628,35 +554,14 @@ static int vpu_remove(struct platform_device *pdev)
 #ifdef CONFIG_PM
 static int vpu_suspend(struct platform_device *dev, pm_message_t state)
 {
-	struct vpu_dev *vdev = platform_get_drvdata(dev);
-
-	/* turn off power if vpu isn't running and power is on,
-	 * otherwise, do nothing.
-	 */
-	if (!atomic_read(&vdev->clk_on) && atomic_read(&vdev->power_on)) {
-		vpu_power_off(vdev);
-		atomic_set(&vdev->suspend, 1);
-	}
-
 	return 0;
 }
 
 static int vpu_resume(struct platform_device *dev)
 {
-	struct vpu_dev *vdev = platform_get_drvdata(dev);
-
-	/* Turn on the power if it was turned off in suspend. */
-	if (atomic_cmpxchg(&vdev->suspend, 1, 0))
-		vpu_power_on(vdev);
 	return 0;
 }
 #endif
-
-static struct of_device_id hantro_dt_ids[] = {
-	{ .compatible = "mrvl,mmp-hantro",},
-	{}
-};
-MODULE_DEVICE_TABLE(of, hantro_dt_ids);
 
 static struct platform_driver vpu_driver = {
 	.probe = vpu_probe,
@@ -668,7 +573,6 @@ static struct platform_driver vpu_driver = {
 	.driver = {
 		.name = UIO_HANTRO_NAME,
 		.owner = THIS_MODULE,
-		.of_match_table = hantro_dt_ids,
 	},
 };
 

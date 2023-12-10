@@ -21,7 +21,10 @@
 #include <linux/uio_driver.h>
 #include <linux/uio_coda7542.h>
 
-#include <linux/pm_runtime.h>
+#include <mach/hardware.h>
+#if defined(CONFIG_CPU_PXA988) || defined(CONFIG_CPU_PXA1088)
+#include <plat/pm.h>
+#endif
 
 #define VDEC_WORKING_BUFFER_SIZE	SZ_1M
 #define UIO_CODA7542_VERSION		"build-001"
@@ -44,7 +47,6 @@ struct uio_coda7542_dev {
 	int firmware_download;
 	struct semaphore sema;
 	unsigned int coda_features;
-	struct device *dev;
 };
 
 /*
@@ -62,33 +64,15 @@ static struct coda7542_instance fd_codecinst_arr[MAX_NUM_VPUSLOT];
 
 struct vpu_info {
 	unsigned int off;
-#ifdef CONFIG_COMPAT
-	compat_uptr_t value;
-#else
 	void *value;
-#endif
 };
-
-static inline unsigned long compat_copy_to_user(unsigned long to,
-		const void *from, unsigned long n)
-{
-#ifdef CONFIG_COMPAT
-		return copy_to_user(compat_ptr(to), from, n);
-#else
-		return copy_to_user((void __user *)to, from, n);
-#endif
-}
 
 static int coda7542_power_on(struct uio_coda7542_dev *cdev)
 {
 	if (cdev->power_status == 1)
 		return 0;
 
-	clk_prepare_enable(cdev->clk);
-
-#ifdef CONFIG_MMP_PM_DOMAIN_COMMON
-	pm_runtime_get_sync(cdev->dev);
-#endif
+	coda7542_power_switch(1);
 	cdev->power_status = 1;
 
 	return 0;
@@ -99,7 +83,7 @@ static int coda7542_clk_on(struct uio_coda7542_dev *cdev)
 	if (cdev->clk_status != 0)
 		return 0;
 
-	clk_prepare_enable(cdev->clk);
+	clk_enable(cdev->clk);
 	cdev->clk_status = 1;
 
 	return 0;
@@ -110,9 +94,7 @@ static int coda7542_power_off(struct uio_coda7542_dev *cdev)
 	if (cdev->power_status == 0)
 		return 0;
 
-#ifdef CONFIG_MMP_PM_DOMAIN_COMMON
-	pm_runtime_put_sync(cdev->dev);
-#endif
+	coda7542_power_switch(0);
 	cdev->power_status = 0;
 
 	return 0;
@@ -123,7 +105,7 @@ static int coda7542_clk_off(struct uio_coda7542_dev *cdev)
 	if (cdev->clk_status == 0)
 		return 0;
 
-	clk_disable_unprepare(cdev->clk);
+	clk_disable(cdev->clk);
 	cdev->clk_status = 0;
 
 	return 0;
@@ -169,7 +151,7 @@ static int active_coda7542(struct uio_coda7542_dev *cdev, int on)
 static int coda7542_abnormal_stop(struct uio_coda7542_dev *cdev)
 {
 	int i;
-	pr_info(KERN_INFO "process was killed abnormal\n");
+	printk(KERN_INFO "process was killed abnormal\n");
 	/*
 	 *currently, we couldn't do other thing except waiting
 	 *for CNM VPU stop by itself
@@ -195,7 +177,8 @@ static int coda7542_open(struct uio_info *info, struct inode *inode,
 	if (cdev->filehandle_ins_num < MAX_NUM_FILEHANDLE)
 		cdev->filehandle_ins_num++;
 	else {
-		pr_info(KERN_ERR "current coda7542 cannot accept more file handle instance!!\n");
+		printk(KERN_ERR "current coda7542 cannot accept " \
+				"more file handle instance!!\n");
 		ret = -EACCES;
 		goto out;
 	}
@@ -218,7 +201,7 @@ static int coda7542_open(struct uio_info *info, struct inode *inode,
 	}
 	if (i == MAX_NUM_VPUSLOT) {
 		cdev->filehandle_ins_num--;
-		pr_info(KERN_ERR "couldn't found any idle seat for new fd!!\n");
+		printk(KERN_ERR "couldn't found any idle seat for new fd!!\n");
 		ret = -EACCES;
 	}
 
@@ -342,8 +325,7 @@ static int coda7542_ioctl(struct uio_info *info, unsigned int cmd,
 				pinst->gotsemaphore = 1;
 		} else
 			value = 0;
-		if (compat_copy_to_user((unsigned long)vpu_info.value, &value,
-				sizeof(unsigned int)))
+		if (copy_to_user(vpu_info.value, &value, sizeof(unsigned int)))
 			return -EFAULT;
 		break;
 	case CODA7542_UNLOCK:
@@ -358,7 +340,7 @@ static int coda7542_ioctl(struct uio_info *info, unsigned int cmd,
 		switch (vpu_info.off) {
 		case 0:
 			/* 0 get firmware_download */
-			if (compat_copy_to_user((unsigned long)vpu_info.value,
+			if (copy_to_user(vpu_info.value,
 				&cdev->firmware_download, sizeof(int)))
 				return -EFAULT;
 			break;
@@ -373,8 +355,7 @@ static int coda7542_ioctl(struct uio_info *info, unsigned int cmd,
 				idx = pinst->vpuslotidx;
 			else
 				idx = -1;
-			if (compat_copy_to_user((unsigned long)vpu_info.value,
-					&idx, sizeof(idx)))
+			if (copy_to_user(vpu_info.value, &idx, sizeof(idx)))
 				return -EFAULT;
 			pinst->slotusing = 1;
 			break;
@@ -384,9 +365,8 @@ static int coda7542_ioctl(struct uio_info *info, unsigned int cmd,
 				pinst->slotusing = 0;
 			break;
 		case 4:
-			if (compat_copy_to_user((unsigned long)vpu_info.value,
-				&cdev->coda_features,
-					sizeof(cdev->coda_features)))
+			if (copy_to_user(vpu_info.value, &cdev->coda_features,
+				sizeof(cdev->coda_features)))
 				return -EFAULT;
 			break;
 		case 6:
@@ -440,7 +420,7 @@ static int coda7542_probe(struct platform_device *pdev)
 		goto err_clk;
 	}
 
-	cdev->reg_base = (void *)ioremap(res->start, resource_size(res));
+	cdev->reg_base = (void *)ioremap(res->start, res->end - res->start + 1);
 	if (!cdev->reg_base) {
 		dev_err(&pdev->dev, "can't remap register area\n");
 		ret = -ENOMEM;
@@ -449,17 +429,12 @@ static int coda7542_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, cdev);
 
-	cdev->dev = &pdev->dev;
 	cdev->uio_info.name = UIO_CODA7542_NAME;
 	cdev->uio_info.version = UIO_CODA7542_VERSION;
 	cdev->uio_info.mem[0].internal_addr = (void __iomem *)cdev->reg_base;
 	cdev->uio_info.mem[0].addr = res->start;
 	cdev->uio_info.mem[0].memtype = UIO_MEM_PHYS;
-	cdev->uio_info.mem[0].size = resource_size(res);
-
-#ifdef CONFIG_MMP_PM_DOMAIN_COMMON
-	pm_runtime_enable(cdev->dev);
-#endif
+	cdev->uio_info.mem[0].size = res->end - res->start + 1;
 
 	/*
 	 * this 2MB buffer contains firmware buffer, working buffer
@@ -471,21 +446,23 @@ static int coda7542_probe(struct platform_device *pdev)
 		ret = -ENOMEM;
 		goto err_uio_mem;
 	}
-	mem_dma_addr = (dma_addr_t)__virt_to_phys((unsigned long int)mem_vir_addr);
+	mem_dma_addr = (dma_addr_t)__virt_to_phys((unsigned int)mem_vir_addr);
 
 	cdev->uio_info.mem[1].internal_addr = (void __iomem *)mem_vir_addr;
 	cdev->uio_info.mem[1].addr = mem_dma_addr;
 	cdev->uio_info.mem[1].memtype = UIO_MEM_PHYS;
 	cdev->uio_info.mem[1].size = VDEC_WORKING_BUFFER_SIZE;
-	dev_info(&pdev->dev, "[1] internal addr[%p], addr[0x%08x] size[%ld]\n",
-			cdev->uio_info.mem[1].internal_addr,
+	dev_info(&pdev->dev, "[1] internal addr[0x%08x]," \
+			"addr[0x%08x] size[%ld]\n",
+			(unsigned int)cdev->uio_info.mem[1].internal_addr,
 			(unsigned int)cdev->uio_info.mem[1].addr,
 			cdev->uio_info.mem[1].size);
 
 	if (sram_res) {
 		cdev->uio_info.mem[2].addr = sram_res->start;
 		cdev->uio_info.mem[2].memtype = UIO_MEM_PHYS;
-		cdev->uio_info.mem[2].size = resource_size(sram_res);
+		cdev->uio_info.mem[2].size = sram_res->end -
+					     sram_res->start + 1;
 		dev_info(&pdev->dev, "[2] addr[0x%08x] size[%ld]\n",
 				(unsigned int)cdev->uio_info.mem[2].addr,
 				cdev->uio_info.mem[2].size);
@@ -542,23 +519,19 @@ static int coda7542_remove(struct platform_device *pdev)
 
 	clk_put(cdev->clk);
 
-#ifdef CONFIG_MMP_PM_DOMAIN_COMMON
-	pm_runtime_disable(cdev->dev);
-#endif
+	kfree(cdev);
 
 	return 0;
 }
 
-#ifndef CONFIG_MMP_PM_DOMAIN_COMMON
 static bool is_suspend;
-#endif
 
 static int coda7542_suspend(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct uio_coda7542_dev *cdev = platform_get_drvdata(pdev);
 	int i;
-	bool cannot_off = false;
+	bool cannot_off = 0;
 
 	if (cdev->filehandle_ins_num <= 0)
 		return 0;
@@ -569,38 +542,30 @@ static int coda7542_suspend(struct device *dev)
 		if ((fd_codecinst_arr[i].occupied == 1) &&
 			((fd_codecinst_arr[i].codectypeid & VPU_CODEC_TYPEID_ENC_MASK)
 			 || fd_codecinst_arr[i].codectypeid == 0)) {
-			cannot_off = true;
+			cannot_off = 1;
 			break;
 		}
 	}
 
-#ifdef CONFIG_MMP_PM_DOMAIN_COMMON
-	if (!cannot_off)
-		return -EAGAIN;
-#else
 	if (!cannot_off) {
-		dev_info(dev, "coda7542 poweroff in suspend\n");
+		printk(KERN_INFO "coda7542 poweroff in suspend\n");
 		coda7542_power_off(cdev);
-		is_suspend = true;
+		is_suspend = 1;
 	}
-#endif
 
 	return 0;
 }
 
 static int coda7542_resume(struct device *dev)
 {
-#ifndef CONFIG_MMP_PM_DOMAIN_COMMON
 	struct platform_device *pdev = to_platform_device(dev);
 	struct uio_coda7542_dev *cdev = platform_get_drvdata(pdev);
 
 	if (is_suspend) {
-		dev_info(dev, "coda7542 poweron in resume\n");
+		printk(KERN_INFO "coda7542 poweron in resume\n");
 		coda7542_power_on(cdev);
-		is_suspend = false;
+		is_suspend = 0;
 	}
-#endif
-
 	return 0;
 }
 
@@ -613,11 +578,6 @@ static const struct dev_pm_ops coda7542_pm_ops = {
 	.resume	= coda7542_resume,
 };
 
-static struct of_device_id coda7542_dt_ids[] = {
-	{ .compatible = "mrvl,mmp-coda7542",},
-	{}
-};
-
 static struct platform_driver coda7542_driver = {
 	.probe = coda7542_probe,
 	.remove = coda7542_remove,
@@ -625,7 +585,6 @@ static struct platform_driver coda7542_driver = {
 	.driver = {
 		.name = UIO_CODA7542_NAME,
 		.owner = THIS_MODULE,
-		.of_match_table = coda7542_dt_ids,
 		.pm	= &coda7542_pm_ops,
 	},
 };

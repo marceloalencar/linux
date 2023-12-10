@@ -2653,9 +2653,19 @@ static int onenand_block_markbad(struct mtd_info *mtd, loff_t ofs)
 		return ret;
 	}
 
+#ifndef CONFIG_PXA3XX_BBM
 	onenand_get_device(mtd, FL_WRITING);
 	ret = mtd_block_markbad(mtd, ofs);
 	onenand_release_device(mtd);
+#else
+	/*
+	 * pxa3xx_bbm's block_markbad will call onenand_erase
+	 * in which it will call onenand_get_device again.
+	 * this will introduce dead lock. So remove the calling
+	 * of onenand_get_device(mtd, FL_WRITING) to avoid this.
+	*/
+	ret = mtd_block_markbad(mtd, ofs);
+#endif
 	return ret;
 }
 
@@ -3959,6 +3969,7 @@ static int onenand_probe(struct mtd_info *mtd)
 	return 0;
 }
 
+#ifndef CONFIG_PXA95x_SUSPEND
 /**
  * onenand_suspend - [MTD Interface] Suspend the OneNAND flash
  * @param mtd		MTD device structure
@@ -3982,6 +3993,7 @@ static void onenand_resume(struct mtd_info *mtd)
 		printk(KERN_ERR "%s: resume() called for the chip which is not "
 				"in suspended state\n", __func__);
 }
+#endif
 
 /**
  * onenand_scan - [OneNAND Interface] Scan for the OneNAND device
@@ -4141,8 +4153,10 @@ int onenand_scan(struct mtd_info *mtd, int maxchips)
 	mtd->_sync = onenand_sync;
 	mtd->_lock = onenand_lock;
 	mtd->_unlock = onenand_unlock;
+#ifndef CONFIG_PXA95x_SUSPEND
 	mtd->_suspend = onenand_suspend;
 	mtd->_resume = onenand_resume;
+#endif
 	mtd->_block_isbad = onenand_block_isbad;
 	mtd->_block_markbad = onenand_block_markbad;
 	mtd->owner = THIS_MODULE;

@@ -2743,6 +2743,7 @@ static int nand_block_markbad(struct mtd_info *mtd, loff_t ofs)
 	return chip->block_markbad(mtd, ofs);
 }
 
+#ifndef CONFIG_PXA95x_SUSPEND
 /**
  * nand_suspend - [MTD Interface] Suspend the NAND flash
  * @mtd: MTD device structure
@@ -2768,6 +2769,7 @@ static void nand_resume(struct mtd_info *mtd)
 		pr_err("%s called for a chip which is not in suspended state\n",
 			__func__);
 }
+#endif
 
 /* Set default functions */
 static void nand_set_defaults(struct nand_chip *chip, int busw)
