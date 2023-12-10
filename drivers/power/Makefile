@@ -45,3 +45,20 @@ obj-$(CONFIG_CHARGER_MAX8997)	+= max8997_charger.o
 obj-$(CONFIG_CHARGER_MAX8998)	+= max8998_charger.o
 obj-$(CONFIG_CHARGER_SMB347)	+= smb347-charger.o
 obj-$(CONFIG_CHARGER_ISL9226)   += isl9226_charger.o
+ifndef CONFIG_SPA
+obj-$(CONFIG_BATTERY_88PM80X)	+= 88pm80x_battery.o
+else
+obj-$(CONFIG_BATTERY_88PM80X)	+= 88pm80x_fuelgauge.o
+endif
+obj-$(CONFIG_SPA) += spa.o
+obj-$(CONFIG_BQ24157_CHARGER)	+= bq24157_charger.o
+obj-$(CONFIG_STC3115_FUELGAUGE) += stc3115_fuelgauge.o  stc3115_configsecure.o
+obj-$(CONFIG_FUELGAUGE_STC3115) += stc3115_configsecure_lt02.o
+ifndef CONFIG_MACH_LT02
+obj-$(CONFIG_FSA9480_MICROUSB) += fsa9480.o
+else
+obj-$(CONFIG_FSA9480_MICROUSB) += fsa9480_lt02.o
+endif
+obj-$(CONFIG_CHARGER_SMB358) += smb358_charger.o
+obj-$(CONFIG_BATTERY_D2199)	+= d2199_battery.o
+obj-$(CONFIG_I2C_RT9455)	+= rt9455.o

@@ -27,6 +27,15 @@ static unsigned long tpo_lcd_gpio_pin_config[] = {
 	GPIO108_GPIO108,  // SCLK
 };
 */
+
+static unsigned long lcd_tpo_spi_pin_config[] = {
+	GPIO104_LCD_SPIDOUT,
+	GPIO105_LCD_SPIDIN,
+	GPIO106_LCD_RESET,
+	GPIO107_LCD_CS1,
+	GPIO108_LCD_DCLK,
+};
+
 static int (*spi_send)(struct pxa168fb_info *, void *, int , unsigned int);
 
 static u16 tpo_spi_cmdon[] = {
@@ -144,7 +153,9 @@ static int tpo_lcd_power(struct pxa168fb_info *fbi, unsigned int spi_gpio_cs,
 {
 	int err = 0;
 	/* mfp_config(ARRAY_AND_SIZE(tpo_lcd_gpio_pin_config)); */
-	/* turn on backlight on ttc dkb */
+
+	mfp_config(ARRAY_AND_SIZE(lcd_tpo_spi_pin_config));
+	/* power on the panel */
 	if (on) {
 		if (spi_gpio_reset != -1) {
 			err = gpio_request(spi_gpio_reset, "TPO_LCD_SPI_RESET");
@@ -213,13 +224,11 @@ static struct fb_videomode video_modes[] = {
 #define     CFG_SPI_SEL(spi)     (spi<<2)   /* 1: port1; 0: port0 */
 #define     CFG_SPI_3W4WB(wire)  (wire<<1)  /* 1: 3-wire; 0: 4-wire */
 
-#define		LCD_ISR_CLEAR_MASK		0xffff00cc
-
 static struct pxa168fb_mach_info dkb_tpo_lcd_info = {
 	.id                     = "Base",
 	.modes                  = video_modes,
 	.sclk_div               = 0x4000001f,
-	.isr_clear_mask		= LCD_ISR_CLEAR_MASK,
+	.isr_clear_mask		= LCD_ISR_CLEAR_MASK_PXA910,
 	.num_modes              = ARRAY_SIZE(video_modes),
 	.pix_fmt                = PIX_FMT_RGB565,
 	.io_pad_ctrl		= PIN_MODE_DUMB_18_SPI | CFG_CYC_BURST_LEN8,

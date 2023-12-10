@@ -1891,6 +1891,32 @@ config FB_PXA168
 	  Frame buffer driver for the built-in LCD controller in the Marvell
 	  MMP processor.
 
+config PXA688_PHY
+        bool "MMP2/MMP3 & PXA988 LCD DSI support"
+        depends on FB && (CPU_MMP3 || CPU_MMP2 || CPU_PXA988 || CPU_PXA1088)
+
+config PXA688_VDMA
+	tristate "MMP VDMA support"
+	depends on FB && (CPU_MMP2 || CPU_MMP3)
+	help
+	  Say Y here if you want to enable VDMA for MMP2 and MMP3
+
+config PXA688_MISC
+	tristate "MMP2 MISC features support"
+	depends on FB && (CPU_MMP2 || CPU_MMP3 || CPU_PXA988 || CPU_PXA1088)
+	help
+	  Say Y here if you want to enable vertical smooth, partial display, etc.
+
+config LDI_SUPPORT_MDNIE
+	bool "enable mdnie feature"
+	help
+	  Support the mDNIE feature.
+
+config LCD_ESD_RECOVERY
+	bool "enable esd recovery feature"
+	help
+	  Support esd recovery feature.
+
 config FB_PXA
 	tristate "PXA LCD framebuffer support"
 	depends on FB && ARCH_PXA

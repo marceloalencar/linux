@@ -1123,6 +1123,60 @@ config SOC_CAMERA_OV9740
 	help
 	  This is a ov9740 camera driver
 
+config SOC_CAMERA_S5K4ECGX
+	tristate "SYS.LSI sensor support"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a Video4Linux2 sensor-level driver for the SYS.LSI
+	  S5K4ECGX 5M camera.
+
+config VIDEO_SR030PC30
+	tristate "SYS.LSI SR030PC30 subsensor support"
+	depends on I2C && SOC_CAMERA
+	---help---
+	  This driver supports SR030PC30 VGA camera from Siliconfile
+
+config SOC_CAMERA_SR352
+	tristate "silliconfile SR352 sub sensor support"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a Video4Linux2 sensor-level driver for the silliconfile
+	  SR352 3.0M camera.
+
+config SOC_CAMERA_SUBSENSOR
+	tristate "Marvell AE subsensor support demo"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a Video4Linux2 sensor-level driver for the
+	  Marvell AE subsensor support demo.
+	  
+config SOC_CAMERA_SR030PC50
+	tristate "siliconfile SR030PC50 VGA sensor support"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a Video4Linux2 sensor-level driver for the siliconfile
+	  SR030PC50 VGA camera.
+
+config SOC_CAMERA_SR200PC20M
+	tristate "silliconfile SR200PC20M main sensor support"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a Video4Linux2 sensor-level driver for the silliconfile
+	  SR200PC20M 2M camera.
+
+config SOC_CAMERA_SR130PC10
+	tristate "silliconfile SR130PC10 sub sensor support"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a Video4Linux2 sensor-level driver for the silliconfile
+	  SR130PC10 1.2M camera.
+	  
+config CAMERA_J_CAMERA
+	tristate "J Camera driver"
+	depends on SOC_CAMERA && I2C
+	---help---
+	  This is a v4l2 driver for the J camera 
+	  
 config MX1_VIDEO
 	bool
 

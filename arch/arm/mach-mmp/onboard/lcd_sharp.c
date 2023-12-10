@@ -20,9 +20,6 @@
 
 #include "../common.h"
 
-#define WVGA_SHARP
-#ifdef WVGA_SHARP
-
 static unsigned long sharp_lcd_pin_config[] = {
 	GPIO104_LCD_DD18,
 	GPIO105_LCD_DD19,
@@ -170,7 +167,7 @@ static struct fb_videomode sharp_video_modes[] = {
 		.vsync_len      = 2,
 		.upper_margin   = 2,
 		.lower_margin   = 4,
-		.sync           = FB_SYNC_VERT_HIGH_ACT | FB_SYNC_HOR_HIGH_ACT,
+		.sync           = 0,
 	},
 };
 
@@ -183,13 +180,11 @@ static struct fb_videomode sharp_video_modes[] = {
 #define     CFG_SPI_SEL(spi)        (spi<<2)   /* 1: port1; 0: port0 */
 #define     CFG_SPI_3W4WB(wire)     (wire<<1)  /* 1: 3-wire; 0: 4-wire */
 
-#define	    LCD_ISR_CLEAR_MASK		0xffff00cc
-
 static struct pxa168fb_mach_info sharp_lcd_info  = {
 	.id                     = "Base",
 	.modes                  = sharp_video_modes,
 	.sclk_div               = 0x4000000c,
-	.isr_clear_mask		= LCD_ISR_CLEAR_MASK,
+	.isr_clear_mask		= LCD_ISR_CLEAR_MASK_PXA910,
 	.num_modes              = ARRAY_SIZE(sharp_video_modes),
 	.pix_fmt                = PIX_FMT_RGB888PACK,
 	.io_pad_ctrl		= PIN_MODE_DUMB_24 | CFG_CYC_BURST_LEN8,
@@ -222,7 +217,6 @@ static struct pxa168fb_mach_info sharp_lcd_ovly_info = {
 	.invert_pixclock        = 1,
 	.panel_rbswap           = 1,
 };
-#endif
 
 #ifdef CONFIG_MACH_TTC_DKB
 #define SDRAM_CONFIG0_TYPE1 0X20

@@ -11,13 +11,11 @@
 #include <mach/mfp-pxa910.h>
 #include <mach/pxa910.h>
 #include <mach/pxa168fb.h>
+#include <mach/cputype.h>
 
 #include "../common.h"
 
 static int (*spi_send)(struct pxa168fb_info *, void *, int , unsigned int);
-
-#define WVGA_SHARP
-#ifdef WVGA_SHARP
 
 static unsigned long truly_lcd_pin_config[] = {
 	GPIO104_LCD_DD18,
@@ -322,7 +320,7 @@ static struct fb_videomode truly_video_modes[] = {
 		.vsync_len      = 2,
 		.upper_margin   = 2,
 		.lower_margin   = 2,
-		.sync           = FB_SYNC_VERT_HIGH_ACT | FB_SYNC_HOR_HIGH_ACT,
+		.sync           = 0,
 	},
 };
 
@@ -413,13 +411,11 @@ static int truly_lcd_power(struct pxa168fb_info *fbi, unsigned int spi_gpio_cs,
 /* 1: 3-wire; 0: 4-wire */
 #define     CFG_SPI_3W4WB(wire)                 (wire<<1)
 
-#define		LCD_ISR_CLEAR_MASK		0xffff00cc
-
 static struct pxa168fb_mach_info truly_lcd_info  = {
 	.id                     = "Base",
 	.modes                  = truly_video_modes,
 	.sclk_div               = 0x4000000d,
-	.isr_clear_mask		= LCD_ISR_CLEAR_MASK,
+	.isr_clear_mask		= LCD_ISR_CLEAR_MASK_PXA910,
 	.num_modes              = ARRAY_SIZE(truly_video_modes),
 	.pix_fmt                = PIX_FMT_RGB888PACK,
 	.io_pad_ctrl		= PIN_MODE_DUMB_24 | CFG_CYC_BURST_LEN8,
@@ -452,7 +448,6 @@ static struct pxa168fb_mach_info truly_lcd_ovly_info = {
 	.invert_pixclock        = 1,
 	.panel_rbswap           = 1,
 };
-#endif
 
 #ifdef CONFIG_MACH_TTC_DKB
 #define SDRAM_CONFIG0_TYPE1 0X20
