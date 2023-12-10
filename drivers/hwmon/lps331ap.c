@@ -53,13 +53,11 @@
 #include <linux/errno.h>
 #include <linux/i2c.h>
 #include <linux/input.h>
+#include <linux/lps331ap.h>
 #include <linux/workqueue.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/init.h>
-#include <linux/regulator/consumer.h>
-#include "lps331ap.h"
-
 #define	DEBUG	0
 
 #define	PR_ABS_MAX	(8388607)	/* 24 bit 2'compl */
@@ -77,18 +75,12 @@
 
 /* CONTROL REGISTERS */
 #define	REF_P_XL	0x08	/* pressure reference */
-#define	REF_P_L		0x09	/* pressure reference */
-#define	REF_P_H		0x0A	/* pressure reference */
 #define	WHO_AM_I	0x0F	/* WhoAmI register */
 #define	TP_RESOL	0x10	/* Pres Temp resolution set */
 #define	CTRL_REG1	0x20	/* power / ODR control reg */
-#define	CTRL_REG2	0x21	/* boot reg */
-#define	CTRL_REG3	0x22	/* interrupt control reg */
 #define	INT_CFG_REG	0x23	/* interrupt config reg */
-#define	INT_SRC_REG	0x24	/* interrupt source reg */
 #define	THS_P_L		0x25	/* pressure threshold */
 #define	THS_P_H		0x26	/* pressure threshold */
-#define	STATUS_REG	0X27	/* status reg */
 #define	PRESS_OUT_XL	0x28	/* press output (3 regs) */
 #define	TEMP_OUT_L	0x2B	/* temper output (2 regs) */
 
@@ -103,10 +95,8 @@
 /* REGISTERS MASK */
 #define	LPS331AP_PRS_ENABLE_MASK	0x80	/*  ctrl_reg1 */
 #define	LPS331AP_PRS_ODR_MASK		0x70	/*  ctrl_reg1 */
-#define	LPS331AP_PRS_BDU_MASK		0x04	/* ctrl_reg1 */
 #define	LPS331AP_PRS_PM_NORMAL		0x80	/* Power Normal Mode */
-#define	LPS331AP_PRS_PM_OFF			0x00	/*  Power Down * */
-#define	LPS331AP_PRS_BDU_ON		0x04	/* En BDU Block Data Upd */
+#define	LPS331AP_PRS_PM_OFF		0x00	/*  Power Down * */
 #define	LPS331AP_PRS_RES_AVGTEMP_064	0X60
 #define	LPS331AP_PRS_RES_AVGTEMP_128	0X70
 #define	LPS331AP_PRS_RES_AVGPRES_512	0X0A
@@ -148,7 +138,7 @@
 #define	LPS331AP_PRS_I2C_SADROOT	0x2E
 #define	LPS331AP_PRS_I2C_SAD_L		((LPS331AP_PRS_I2C_SADROOT<<1)|SAD0L)
 #define	LPS331AP_PRS_I2C_SAD_H		((LPS331AP_PRS_I2C_SADROOT<<1)|SAD0H)
-#define	LPS331AP_PRS_DEV_NAME		"LPS_pressure_sensor"
+#define	LPS331AP_PRS_DEV_NAME		"lps331ap"
 
 /* input define mappings */
 #define ABS_PR		ABS_PRESSURE
@@ -171,7 +161,7 @@
 #define	SENSITIVITY_T		480	/* 480 LSB/degrC */
 #define	SENSITIVITY_P		4096	/* LSB/mbar */
 #define	SENSITIVITY_P_SHIFT	12	/* 4096 LSB/mbar */
-#define	TEMPERATURE_OFFSET	(42)	/* 42.5 degrC */
+#define	TEMPERATURE_OFFSET	(42.5f)	/* 42.5 degrC */
 
 struct lps331ap_prs_odr {
 	unsigned int cutoff_ms;
@@ -192,8 +182,6 @@ struct lps331ap_prs_data {
 	struct mutex lock;
 	struct delayed_work input_work;
 	struct input_dev *input_dev;
-	struct regulator *avdd;
-
 	int hw_initialized;
 	/* hw_working=-1 means not tested yet */
 	int hw_working;
@@ -203,8 +191,6 @@ struct lps331ap_prs_data {
 	int on_before_suspend;
 	u8 resume_state[RESUME_ENTRIES];
 };
-
-static struct i2c_client *lps331ap_i2c_client; /* global i2c_client */
 
 #if DEBUG
 static void lps331ap_dump_registers(struct lps331ap_prs_data *prs);
@@ -347,20 +333,22 @@ static void lps331ap_prs_device_power_off(struct lps331ap_prs_data *prs)
 	if (ret < 0)
 		dev_err(&prs->client->dev, "soft power off failed: %d\n", ret);
 	prs->hw_initialized = 0;
-
-	regulator_disable(prs->avdd);
+	if (prs->pdata->power_on)
+		prs->pdata->power_on(0);
 }
 
 static int lps331ap_prs_device_power_on(struct lps331ap_prs_data *prs)
 {
 	int ret = -1;
 
-	if (regulator_enable(prs->avdd)) {
-		dev_err(&prs->client->dev, "BOSCH sensor regulator enable failed\n");
-		return ret;
-	} else
-		ret = 1;
-
+	if (prs->pdata->power_on) {
+		ret = prs->pdata->power_on(1);
+		if (ret < 0) {
+			dev_err(&prs->client->dev,
+				"power_on failed: %d\n", ret);
+			return ret;
+		}
+	}
 	if (!prs->hw_initialized) {
 		ret = lps331ap_prs_hw_init(prs);
 		if (prs->hw_working == 1 && ret < 0) {
@@ -457,10 +445,10 @@ static int lps331ap_prs_get_presstemp_data(struct lps331ap_prs_data *prs,
 	u8 prs_data[5];
 	s32 pressure;
 	s16 temperature;
-	int reg_to_read = 5;
+	int regToRead = 5;
 
 	prs_data[0] = (I2C_AUTO_INCREMENT | OUTDATA_REG);
-	ret = lps331ap_prs_i2c_read(prs, prs_data, reg_to_read);
+	ret = lps331ap_prs_i2c_read(prs, prs_data, regToRead);
 	if (ret < 0)
 		return ret;
 
@@ -508,9 +496,7 @@ static int lps331ap_prs_disable(struct lps331ap_prs_data *prs)
 {
 	mutex_lock(&prs->lock);
 	if (prs->user_count == 1 && atomic_cmpxchg(&prs->enabled, 1, 0)) {
-		mutex_unlock(&prs->lock);
 		cancel_delayed_work_sync(&prs->input_work);
-		mutex_lock(&prs->lock);
 		lps331ap_prs_device_power_off(prs);
 		prs->user_count--;
 	} else if (prs->user_count > 1) {
@@ -520,7 +506,7 @@ static int lps331ap_prs_disable(struct lps331ap_prs_data *prs)
 	return 0;
 }
 
-static ssize_t attr_get_polling_rate(struct device *dev,
+static int attr_get_polling_rate(struct device *dev,
 				 struct device_attribute *attr, char *buf)
 {
 	int val;
@@ -551,7 +537,7 @@ static ssize_t attr_set_polling_rate(struct device *dev,
 	return size;
 }
 
-static ssize_t attr_get_enable(struct device *dev,
+static int attr_get_enable(struct device *dev,
 			   struct device_attribute *attr, char *buf)
 {
 	struct lps331ap_prs_data *prs = dev_get_drvdata(dev);
@@ -575,35 +561,28 @@ static ssize_t attr_set_enable(struct device *dev,
 	return size;
 }
 
-static ssize_t attr_get_prs(struct device *dev,
+static int attr_get_prs(struct device *dev,
 			struct device_attribute *attr, char *buf)
 {
 	struct lps331ap_prs_data *prs = dev_get_drvdata(dev);
 	static struct outputdata output;
 	int ret;
-	s32 pressure;
 	ret = lps331ap_prs_get_presstemp_data(prs, &output);
 	if (ret < 0)
 		dev_err(&prs->client->dev, "get_pressure_data failed\n");
-	pressure = output.press;
-	pressure /= SENSITIVITY_P;
-	return sprintf(buf, "%d\n", pressure);
+	return sprintf(buf, "%d\n", output.press);
 }
 
-static ssize_t attr_get_temp(struct device *dev,
+static int attr_get_temp(struct device *dev,
 			 struct device_attribute *attr, char *buf)
 {
 	struct lps331ap_prs_data *prs = dev_get_drvdata(dev);
 	static struct outputdata output;
 	int ret;
-	s16 temperature;
 	ret = lps331ap_prs_get_presstemp_data(prs, &output);
 	if (ret < 0)
 		dev_err(&prs->client->dev, "get_pressure_data failed\n");
-	temperature = output.temperature;
-	temperature /= SENSITIVITY_T;
-	temperature += TEMPERATURE_OFFSET;
-	return sprintf(buf, "%d\n", temperature);
+	return sprintf(buf, "%d\n", output.temperature);
 }
 
 static DEVICE_ATTR(interval, S_IRUGO | S_IWUSR | S_IWGRP,
@@ -729,37 +708,15 @@ static int lps331ap_prs_probe(struct i2c_client *client,
 			      const struct i2c_device_id *id)
 {
 	struct lps331ap_prs_data *prs;
-	struct lps331ap_prs_platform_data *lps331ap_plat_data;
-	struct device_node *np = client->dev.of_node;
-	struct regulator *avdd;
 	int ret = -1;
 	int tempvalue;
 
 	dev_info(&client->dev, "%s: probe start.\n", LPS331AP_PRS_DEV_NAME);
 
-#ifdef CONFIG_OF
-	lps331ap_plat_data = kzalloc(sizeof(*lps331ap_plat_data), GFP_KERNEL);
-	if (lps331ap_plat_data == NULL) {
-		dev_err(&client->dev,"Alloc GFP_KERNEL memory failed.");
-		return -ENOMEM;
-	}
-	if (of_property_read_u32(np, "lps331ap,poll_interval",
-			 &lps331ap_plat_data->poll_interval)) {
-		dev_err(&client->dev, "failed to get lps331ap,poll_interval property\n");
-	}
-	client->dev.platform_data = lps331ap_plat_data;
-#endif
-
 	if (client->dev.platform_data == NULL) {
 		dev_err(&client->dev, "platform data is NULL. exiting.\n");
 		ret = -ENODATA;
 		goto err_exit_check_functionality_failed;
-	}
-
-	avdd = regulator_get(&client->dev, "avdd");
-	if (IS_ERR(avdd)) {
-		dev_err(&client->dev, "sensor avdd power supply get failed\n");
-		goto out;
 	}
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
@@ -797,9 +754,6 @@ static int lps331ap_prs_probe(struct i2c_client *client,
 	mutex_lock(&prs->lock);
 
 	prs->client = client;
-	lps331ap_i2c_client = client;
-	prs->avdd = avdd;
-
 	i2c_set_clientdata(client, prs);
 
 	prs->pdata = kmemdup(client->dev.platform_data,
@@ -847,8 +801,7 @@ static int lps331ap_prs_probe(struct i2c_client *client,
 	memset(prs->resume_state, 0, ARRAY_SIZE(prs->resume_state));
 	prs->resume_state[LPS331AP_RES_CTRL_REG1] =
 	    ((LPS331AP_PRS_ENABLE_MASK & LPS331AP_PRS_PM_NORMAL) |
-		(LPS331AP_PRS_ODR_MASK & LPS331AP_PRS_ODR_1_1) |
-		(LPS331AP_PRS_BDU_MASK & LPS331AP_PRS_BDU_ON)
+	     (LPS331AP_PRS_ODR_MASK & LPS331AP_PRS_ODR_1_1)
 	    );
 
 	prs->resume_state[LPS331AP_RES_TP_RESOL] = LPS331AP_PRS_RES_MAX;
@@ -882,9 +835,6 @@ static int lps331ap_prs_probe(struct i2c_client *client,
 	return 0;
 
 err_input_cleanup:
-#ifdef CONFIG_OF
-	kfree(lps331ap_plat_data);
-#endif
 	lps331ap_prs_input_cleanup(prs);
 err_power_off:
 	lps331ap_prs_device_power_off(prs);
@@ -897,12 +847,9 @@ err_exit_check_functionality_failed:
 	dev_err(&client->dev, "%s: Driver Init failed\n",
 		LPS331AP_PRS_DEV_NAME);
 	return ret;
-out:
-	regulator_put(avdd);
-	return ret;
 }
 
-static int lps331ap_prs_remove(struct i2c_client *client)
+static int __devexit lps331ap_prs_remove(struct i2c_client *client)
 {
 	struct lps331ap_prs_data *prs = i2c_get_clientdata(client);
 
@@ -913,10 +860,6 @@ static int lps331ap_prs_remove(struct i2c_client *client)
 
 	kfree(prs->pdata);
 	devm_kfree(&client->dev, prs);
-
-#ifdef CONFIG_OF
-	kfree(client->dev.platform_data);
-#endif
 
 	return 0;
 }
@@ -966,19 +909,19 @@ static void lps331ap_dump_registers(struct lps331ap_prs_data *prs)
 	 *                              TEMP_OUT_L, TEMP_OUT_H
 	 */
 	u8 prs_data[13];
-	int reg_to_read = 9;
+	int regToRead = 5;
 	int i;
 	prs_data[0] = (I2C_AUTO_INCREMENT | 0x08);
-	ret = lps331ap_prs_i2c_read(prs, prs_data, reg_to_read);
+	ret = lps331ap_prs_i2c_read(prs, prs_data, regToRead);
 	if (ret < 0)
-		dev_info(&prs->client->dev, "%s error\n", __func__);
-	for (i = 0; i <= 8; i++)
+		dev_info(&prs->client->dev, "%s error %s\n", __func__);
+	for (i = 0; i <= 4; i++)
 		dev_info(&prs->client->dev, "prs_register[0x%x]=0x%x\n", i + 8,
 			 prs_data[i]);
 
-	reg_to_read = 13;
+	regToRead = 13;
 	prs_data[0] = (I2C_AUTO_INCREMENT | 0x20);
-	ret = lps331ap_prs_i2c_read(prs, prs_data, reg_to_read);
+	ret = lps331ap_prs_i2c_read(prs, prs_data, regToRead);
 	if (ret < 0)
 		dev_info(&prs->client->dev, "error %s\n", __func__);
 	for (i = 0; i <= 12; i++)
@@ -986,12 +929,6 @@ static void lps331ap_dump_registers(struct lps331ap_prs_data *prs)
 			 prs_data[i]);
 }
 #endif
-
-static struct of_device_id lps331ap_prs_dt_ids[] = {
-	{ .compatible = "st,lps331ap", },
-	{}
-};
-
 static const struct i2c_device_id lps331ap_prs_id[]
 = { {LPS331AP_PRS_DEV_NAME, 0}, {}, };
 
@@ -1002,10 +939,9 @@ static struct i2c_driver lps331ap_prs_driver = {
 		   .name  = LPS331AP_PRS_DEV_NAME,
 		   .owner = THIS_MODULE,
 		   .pm    = LPS331AP_PM_OPS,
-		   .of_match_table = of_match_ptr(lps331ap_prs_dt_ids),
 		   },
 	.probe = lps331ap_prs_probe,
-	.remove = lps331ap_prs_remove,
+	.remove = __devexit_p(lps331ap_prs_remove),
 	.id_table = lps331ap_prs_id,
 };
 
