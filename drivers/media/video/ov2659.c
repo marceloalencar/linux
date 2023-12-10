@@ -40,6 +40,16 @@ static struct ov2659_win_size {
 		.width = 176,
 		.height = 144,
 	},
+	/* 240*160 */
+	{
+		.width = 240,
+		.height = 160,
+	},
+	/* QVGA */
+	{
+		.width = 320,
+		.height = 240,
+	},
 	/* CIF */
 	{
 		.width = 352,
@@ -48,6 +58,11 @@ static struct ov2659_win_size {
 	/* VGA */
 	{
 		.width = 640,
+		.height = 480,
+	},
+	/* 480P */
+	{
+		.width = 720,
 		.height = 480,
 	},
 	/* SVGA */
@@ -200,6 +215,11 @@ static int ov2659_s_register(struct v4l2_subdev *sd,
 
 static int set_stream(struct i2c_client *client, int enable)
 {
+	if (enable)
+		ov2659_write(client, 0x4202, 0x0);
+	else
+		ov2659_write(client, 0x4202, 0xf);
+
 	return 0;
 }
 
@@ -266,6 +286,14 @@ static int ov2659_s_fmt(struct v4l2_subdev *sd,
 			pregs = yuv_QCIF_tab;
 			dev_info(&client->dev, "choose QCIF setting!\n");
 			break;
+		case 240:
+			pregs = yuv_240_160_tab;
+			dev_info(&client->dev, "choose 240*160 setting!\n");
+			break;
+		case 320:
+			pregs = yuv_QVGA_tab;
+			dev_info(&client->dev, "choose 320*240 setting!\n");
+			break;
 		case 352:
 			pregs = yuv_CIF_tab;
 			dev_info(&client->dev, "choose CIF setting!\n");
@@ -273,6 +301,10 @@ static int ov2659_s_fmt(struct v4l2_subdev *sd,
 		case 640:
 			pregs = yuv_VGA_tab;
 			dev_info(&client->dev, "choose VGA setting!\n");
+			break;
+		case 720:
+			pregs = yuv_480P_tab;
+			dev_info(&client->dev, "choose 720*480 setting!\n");
 			break;
 		case 800:
 			pregs = yuv_SVGA_tab;
@@ -298,6 +330,7 @@ static int ov2659_s_fmt(struct v4l2_subdev *sd,
 		break;
 	}
 
+	ret = ov2659_write_array(client, init_global_tab);
 	if (pregs)
 		ret = ov2659_write_array(client, pregs);
 out:
@@ -344,42 +377,10 @@ static int ov2659_enum_fsizes(struct v4l2_subdev *sd,
 	return 0;
 }
 
-static const struct v4l2_queryctrl ov2659_controls[] = {
-
-};
-
-static unsigned long ov2659_query_bus_param(struct soc_camera_device
-						*icd)
-{
-	struct soc_camera_link *icl = to_soc_camera_link(icd);
-	/* ov2659 mipi setting: support 1 lane or 2 lane */
-	unsigned long flags = SOCAM_MIPI | SOCAM_MIPI_1LANE | SOCAM_MIPI_2LANE \
-			| SOCAM_HSYNC_ACTIVE_LOW | SOCAM_VSYNC_ACTIVE_LOW \
-			| SOCAM_PCLK_SAMPLE_FALLING;
-	return soc_camera_apply_sensor_flags(icl, flags);
-}
-
-static int ov2659_set_bus_param(struct soc_camera_device *icd,
-				    unsigned long flags)
-{
-	return 0;
-}
-
-static struct soc_camera_ops ov2659_ops = {
-	.query_bus_param = ov2659_query_bus_param,
-	.set_bus_param = ov2659_set_bus_param,
-	.controls = ov2659_controls,
-	.num_controls = ARRAY_SIZE(ov2659_controls),
-};
-
 static int ov2659_s_ctrl(struct v4l2_subdev *sd, struct v4l2_control *ctrl)
 {
-	const struct v4l2_queryctrl *qctrl;
 	int ret = 0;
 
-	qctrl = soc_camera_find_qctrl(&ov2659_ops, ctrl->id);
-	if (!qctrl)
-		return -EINVAL;
 	switch (ctrl->id) {
 	default:
 		ret = -EINVAL;
@@ -394,8 +395,23 @@ static int ov2659_init(struct v4l2_subdev *sd, u32 plat)
 
 	ov2659_write(client, 0x0103, 0x01);
 	mdelay(5);
-	ret = ov2659_write_array(client, init_global_tab);
+	/* ret = ov2659_write_array(client, init_global_tab); */
 	return ret;
+}
+
+/* Request bus settings on camera side */
+static int ov2659_g_mbus_config(struct v4l2_subdev *sd,
+				struct v4l2_mbus_config *cfg)
+{
+	struct i2c_client *client = v4l2_get_subdevdata(sd);
+	struct soc_camera_link *icl = soc_camera_i2c_to_link(client);
+
+	cfg->flags = V4L2_MBUS_PCLK_SAMPLE_RISING |
+		V4L2_MBUS_VSYNC_ACTIVE_HIGH | V4L2_MBUS_HSYNC_ACTIVE_HIGH;
+	cfg->type = V4L2_MBUS_PARALLEL;
+	cfg->flags = soc_camera_apply_board_flags(icl, cfg);
+
+	return 0;
 }
 
 static struct v4l2_subdev_core_ops ov2659_subdev_core_ops = {
@@ -416,6 +432,7 @@ static struct v4l2_subdev_video_ops ov2659_subdev_video_ops = {
 	.try_mbus_fmt = ov2659_try_fmt,
 	.enum_mbus_fsizes = ov2659_enum_fsizes,
 	.enum_mbus_fmt = ov2659_enum_fmt,
+	.g_mbus_config	= ov2659_g_mbus_config,
 };
 
 static struct v4l2_subdev_ops ov2659_subdev_ops = {
@@ -429,22 +446,11 @@ static int ov2659_video_probe(struct soc_camera_device *icd,
 	struct ov2659 *ov2659 = to_ov2659(client);
 	int ret = 0;
 
-	/*
-	 * We must have a parent by now. And it cannot be a wrong one.
-	 * So this entire test is completely redundant.
-	 */
-	if (!icd->dev.parent ||
-	    to_soc_camera_host(icd->dev.parent)->nr != icd->iface)
-		return -ENODEV;
 	ret = ov2659_detect(client);
 
 	if (ret)
 		goto out;
 	dev_err(&client->dev, "OmniVision ov2659 sensor detected\n");
-
-#ifdef CONFIG_VIDEO_MV
-	mv_set_sensor_attached(true);
-#endif
 
 	ov2659->model = V4L2_IDENT_OV2659;
 
@@ -477,18 +483,15 @@ static int ov2659_probe(struct i2c_client *client,
 		return -ENOMEM;
 
 	v4l2_i2c_subdev_init(&ov2659->subdev, client, &ov2659_subdev_ops);
-	icd->ops = &ov2659_ops;
 	ov2659->rect.left = 0;
 	ov2659->rect.top = 0;
-	ov2659->rect.width = 320;
-	ov2659->rect.height = 240;
+	ov2659->rect.width = 176;
+	ov2659->rect.height = 144;
 	ov2659->pixfmt = V4L2_PIX_FMT_YUV420;
 
 	ret = ov2659_video_probe(icd, client);
-	if (ret) {
-		icd->ops = NULL;
+	if (ret)
 		kfree(ov2659);
-	}
 
 	return ret;
 }
@@ -496,9 +499,7 @@ static int ov2659_probe(struct i2c_client *client,
 static int ov2659_remove(struct i2c_client *client)
 {
 	struct ov2659 *ov2659 = to_ov2659(client);
-	struct soc_camera_device *icd = client->dev.platform_data;
 
-	icd->ops = NULL;
 	kfree(ov2659);
 	return 0;
 }
