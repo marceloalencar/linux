@@ -2,10 +2,8 @@
 # maxscend cmmb driver configuration
 #
 #
-
 menuconfig MXDCMMB
 	tristate "Maxscend cmmb driver"
-
 help
 	Maxdscend cmmb driver support spi/sdio mode transfer base on mxd0265.
 
