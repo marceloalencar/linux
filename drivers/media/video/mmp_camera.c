@@ -1411,11 +1411,11 @@ static int mmp_camera_set_fmt(struct soc_camera_device *icd,
 		dev_err(dev, "camera: wrong code %s %d\n", __func__, __LINE__);
 		return -EINVAL;
 	}
+	inter.pad = pdata->mclk_min;
 	#if 0//Vincent Wan marks it, no use for ssg but to waste a little of time.
 	/*
 	 * To get frame_rate
 	 */
-	inter.pad = pdata->mclk_min;
 	ret = v4l2_subdev_call(sd, video, g_frame_interval, &inter);
 	if (ret < 0) {
 		dev_err(dev, "camera: Can't get frame rate %s %d\n",
