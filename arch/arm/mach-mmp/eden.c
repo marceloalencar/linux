@@ -667,20 +667,22 @@ void hantro_power_switch(unsigned int enable)
 #endif
 
 #ifdef CONFIG_ION
-static struct ion_platform_data ion_data = {
-	.nr	= 2,
-	.heaps	= {
-		[0] = {
-			.type	= ION_HEAP_TYPE_CARVEOUT,
-			.id	= ION_HEAP_TYPE_CARVEOUT,
-			.name	= "carveout_heap",
-		},
-		[1] = {
-			.type	= ION_HEAP_TYPE_SYSTEM,
-			.id	= ION_HEAP_TYPE_SYSTEM,
-			.name	= "system_heap",
-		},
+static struct ion_platform_heap ion_heaps[] = {
+	[0] = {
+		.type	= ION_HEAP_TYPE_CARVEOUT,
+		.id	= ION_HEAP_TYPE_CARVEOUT,
+		.name	= "carveout_heap",
 	},
+	[1] = {
+		.type	= ION_HEAP_TYPE_SYSTEM,
+		.id	= ION_HEAP_TYPE_SYSTEM,
+		.name	= "system_heap",
+	},
+};
+
+static struct ion_platform_data ion_data = {
+	.nr	= ARRAY_SIZE(ion_heaps),
+	.heaps	= ion_heaps,
 };
 
 struct platform_device device_ion = {

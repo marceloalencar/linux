@@ -33,12 +33,19 @@ static long pxa_ion_ioctl(struct ion_client *client, unsigned int cmd,
 	case ION_PXA_PHYS:
 	       {
 			struct ion_pxa_region region ;
+			struct ion_handle *handle;
+
 			if (copy_from_user(&region, (void __user *)arg,
 						sizeof(struct ion_pxa_region)))
 				return -EFAULT;
 
-			ion_phys(client, region.handle,
-					&region.addr, &region.len);
+			/* userspace passes the handle id, not a pointer */
+			handle = ion_handle_get_by_id(client,
+						(int)region.handle);
+			if (IS_ERR(handle))
+				return PTR_ERR(handle);
+			ion_phys(client, handle, &region.addr, &region.len);
+			ion_handle_put(handle);
 			if (copy_to_user((void __user *)arg, &region,
 						sizeof(struct ion_pxa_region)))
 				return -EFAULT;
@@ -48,24 +55,26 @@ static long pxa_ion_ioctl(struct ion_client *client, unsigned int cmd,
 	{
 		struct ion_pxa_cache_region region;
 		struct ion_buffer *buffer;
+		struct ion_handle *handle;
 		struct vm_area_struct *vma;
-		bool valid_handle;
 		phys_addr_t pstart, pend;
 		unsigned long start, end;
 
 		if (copy_from_user(&region, (void __user *)arg,
 				   sizeof(struct ion_pxa_cache_region)))
 			return -EFAULT;
-		valid_handle = ion_handle_validate(client, region.handle);
-		if (!valid_handle) {
+		/* userspace passes the handle id, not a pointer */
+		handle = ion_handle_get_by_id(client, (int)region.handle);
+		if (IS_ERR(handle)) {
 			pr_err("%s:invalid handle 0x%x\n",
 				__func__, (unsigned int)region.handle);
 			return -EINVAL;
 		}
-		buffer = ion_handle_buffer(region.handle);
+		buffer = ion_handle_buffer(handle);
 		mutex_lock(&buffer->lock);
 		if (region.offset > buffer->size) {
 			mutex_unlock(&buffer->lock);
+			ion_handle_put(handle);
 			pr_err("%s: invalid offset exceeds buffer size\n",
 				__func__);
 			return -EINVAL;
@@ -80,6 +89,7 @@ static long pxa_ion_ioctl(struct ion_client *client, unsigned int cmd,
 		vma = pxa_ion_find_vma(buffer);
 		if (!vma) {
 			mutex_unlock(&buffer->lock);
+			ion_handle_put(handle);
 			pr_err("%s: Buffer doesn't map to virtual address\n",
 				__func__);
 			return -EINVAL;
@@ -93,6 +103,7 @@ static long pxa_ion_ioctl(struct ion_client *client, unsigned int cmd,
 		pend = pstart + region.len;
 		outer_flush_range(pstart, pend);
 		mutex_unlock(&buffer->lock);
+		ion_handle_put(handle);
 		break;
 	}
 	default:
@@ -124,7 +135,7 @@ static int pxa_ion_probe(struct platform_device *pdev)
 	info->heap_cnt = pdata->nr;
 
 	info->idev = ion_device_create(pxa_ion_ioctl);
-	if (IS_ERR_OR_NULL(info->idev))
+	if (IS_ERR(info->idev))
 		return PTR_ERR(info->idev);
 
 	pxa_ion_dev = info->idev;
@@ -134,7 +145,7 @@ static int pxa_ion_probe(struct platform_device *pdev)
 		struct ion_platform_heap *heap_data = &pdata->heaps[i];
 
 		info->heaps[i] = ion_heap_create(heap_data);
-		if (IS_ERR_OR_NULL(info->heaps[i])) {
+		if (IS_ERR(info->heaps[i])) {
 			err = PTR_ERR(info->heaps[i]);
 			goto err_heap;
 		}
@@ -145,7 +156,7 @@ static int pxa_ion_probe(struct platform_device *pdev)
 	return 0;
 
 err_heap:
-	for (; i >= 0; i--)
+	while (--i >= 0)
 		ion_heap_destroy(info->heaps[i]);
 	ion_device_destroy(info->idev);
 	return err;
