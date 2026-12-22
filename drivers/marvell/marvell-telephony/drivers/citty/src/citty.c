@@ -25,6 +25,7 @@
 #include <linux/sched.h>
 
 #include <linux/poll.h>
+#include <linux/seq_file.h>
 
 #define DRIVER_VERSION "v1.0"
 #define DRIVER_AUTHOR "Vincent Yeung"
@@ -529,41 +530,27 @@ static int citty_tiocmset(struct tty_struct *tty, struct file *file,
 	return 0;
 }
 
-static int citty_read_proc(char *page, char **start, off_t off, int count,
-			   int *eof, void *data)
+static int citty_proc_show(struct seq_file *m, void *v)
 {
-	struct citty_serial *citty;
-	off_t begin = 0;
-	int length = 0;
 	int i;
 
 	F_ENTER();
 
-	length += sprintf(page, "cittyserinfo:1.0 driver:%s\n", DRIVER_VERSION);
-	for (i = 0; i < CITTY_TTY_MINORS && length < PAGE_SIZE; ++i)
-	{
-		citty = citty_table[i];
-		if (citty == NULL)
+	seq_printf(m, "cittyserinfo:1.0 driver:%s\n", DRIVER_VERSION);
+	for (i = 0; i < CITTY_TTY_MINORS; ++i) {
+		if (citty_table[i] == NULL)
 			continue;
-
-		length += sprintf(page + length, "%d\n", i);
-		if ((length + begin) > (off + count))
-			goto done;
-		if ((length + begin) < off)
-		{
-			begin += length;
-			length = 0;
-		}
+		seq_printf(m, "%d\n", i);
 	}
-	*eof = 1;
- done:
-	if (off >= (length + begin))
-		return 0;
-	*start = page + (off - begin);
 
 	F_LEAVE();
 
-	return (count < begin + length - off) ? count : begin + length - off;
+	return 0;
+}
+
+static int citty_proc_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, citty_proc_show, NULL);
 }
 
 static int citty_ioctl_tiocgserial(struct tty_struct *tty, struct file *file,
@@ -822,8 +809,12 @@ static void citty_set_ldisc(struct tty_struct *tty)
 	return;
 }
 
-static struct file_operations citty_proc_ops ={
-	.read = citty_read_proc,
+static const struct file_operations citty_proc_ops = {
+	.owner		= THIS_MODULE,
+	.open		= citty_proc_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
 };
 
 static struct tty_operations serial_ops = {
