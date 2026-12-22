@@ -771,7 +771,7 @@ static int mrvl8xxx_fops_open(struct file *file)
 		return 0;
 	}
 #ifdef CONFIG_ANDROID_PARANOID_NETWORK
-	mrvl8xxx_setcaps(AID_NET_BT_ADMIN);
+	mrvl8xxx_setcaps(AID_OBSOLETE_000);	/* was AID_NET_BT_ADMIN */
 	mrvl8xxx_setcaps(AID_NET_RAW);
 #endif
 
