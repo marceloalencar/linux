@@ -867,6 +867,9 @@ got:
 		 * Likely a bitmap corruption causing inode to be allocated
 		 * twice.
 		 */
+		ext4_debug("insert_inode_locked error\n");
+		if(inode_bitmap_bh)
+			print_bh(sb, inode_bitmap_bh, 0, EXT4_BLOCK_SIZE(sb));
 		err = -EIO;
 		goto fail;
 	}
