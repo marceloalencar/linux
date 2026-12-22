@@ -2033,6 +2033,8 @@ static int  ep0_req_complete(struct mv_udc *udc,
 		ep0_stall(udc);
 		break;
 	}
+
+	return 0;
 }
 
 static void get_setup_data(struct mv_udc *udc, u8 ep_num, u8 *buffer_ptr)
