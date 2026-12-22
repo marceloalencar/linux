@@ -644,7 +644,7 @@ static ssize_t lvds_clk_switch_store(struct device *dev,
 		return -1;
 	}
 
-	printk("%s:lvds clk swith to %\n",Vee_cabc->lvds_clk);
+	printk("%s: lvds clk switch to %u\n", __func__, value);
 
 	/*just for user mode.
 	for test mode,return -1 directly*/
