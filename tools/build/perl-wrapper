@@ -1,0 +1,12 @@
+#!/bin/bash
+# Wrapper: runs kernel/timeconst.pl with "defined(@val)" replaced (modern Perl rejects it); everything else goes to /usr/bin/perl.
+args=(); tmp=
+for a in "$@"; do
+  case "$a" in
+    *timeconst.pl) tmp=$(mktemp); sed 's/if (!defined(@val))/if (!@val)/' "$a" > "$tmp"; args+=("$tmp");;
+    *) args+=("$a");;
+  esac
+done
+/usr/bin/perl "${args[@]}"; r=$?
+[ -n "$tmp" ] && rm -f "$tmp"
+exit $r

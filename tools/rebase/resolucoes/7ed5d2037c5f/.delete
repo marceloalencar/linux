@@ -1,0 +1,2 @@
+arch/arm/configs/at91sam9g45_defconfig
+arch/arm/configs/mxs_defconfig
