@@ -38,11 +38,12 @@
 #       define MRVL_VIDEO_MEMORY_USE_TYPE       gcdMEM_TYPE_PMEM
 #       define MRVL_PMEM_MINOR_FLAG             1
 #   endif
-#   if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,4,39))
-#       define gcdMEM_TYPE_IONAF_3_4_39      1
-#   else
-#       define gcdMEM_TYPE_IONAF_3_4_39      0
-#   endif
+    /*
+     * The kernel version is now past 3.4.39, but the ION driver kept
+     * for the SM-T110 still has the older API (ion_client_create()
+     * takes a heap mask), so do not select the 3.4.39 ION API here.
+     */
+#   define gcdMEM_TYPE_IONAF_3_4_39      0
 #else
 #define MRVL_VIDEO_MEMORY_USE_TYPE              gcdMEM_TYPE_NONE
 #endif
