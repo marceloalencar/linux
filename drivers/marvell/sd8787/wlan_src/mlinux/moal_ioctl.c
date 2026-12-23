@@ -133,9 +133,9 @@ region_string_2_region_code(char *region_string)
 			return region_code_mapping[i].code;
 		}
 	}
-	/* Default is US */
+	/* Default is ETSI (channels 1-13), not US (channels 1-11) */
 	LEAVE();
-	return region_code_mapping[0].code;
+	return 0x30;
 }
 
 /**
