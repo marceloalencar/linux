@@ -39,9 +39,9 @@ O 0015 adapta uma chamada à árvore dele e não se aplica à nossa.
 | 0004 `WARN_ON` no alarmtimer | **Existia**, como sobra do commit da Samsung. Corrigido no `sm-t110-alarmtimer` (e386a242b4e1). |
 | 0005 signal para si mesmo | **Já está**: backport do Google no android-3.4, eda77c3df940. |
 | 0006 desligamento pelo PMIC | **Provável, a confirmar no teste.** O stable 3.4.50 (fc1cbc74d5de, já no `sm-t110-rebase`) deixa a CPU1 ser parada por IPI antes da escrita I2C no PMIC; o código de desligamento do goya não troca o I2C para PIO. Corrigido no `sm-t110-uio-poweroff` (6cae5ed29398), ainda sem teste no aparelho. |
-| 0007 Wi-Fi: região padrão EUA e espera de 60 s | **Existe** (`moal_ioctl.c`, `moal_eth_ioctl.c` idênticos); na prática afeta o Android 7, que envia o comando `COUNTRY`. |
+| 0007 Wi-Fi: região padrão EUA e espera de 60 s | **Existe** (`moal_ioctl.c`, `moal_eth_ioctl.c` idênticos); na prática afeta o Android 7, que envia o comando `COUNTRY`. Região padrão trocada para ETSI no `sm-t110-wifi-etsi` (20b69e79435b); a espera de 60 s pela tabela de potência continua. |
 | 0019 uio do decodificador de vídeo | **Existe**: a verificação de fa7b5d69efb4 (stable 3.4.71) em `drivers/uio/uio.c` impede mapear a SRAM do CODA7542, que começa no meio de uma página. Deve afetar também o Android 4. Corrigido no `sm-t110-uio-poweroff` (a67f01e853f7) com um `mmap` próprio no `uio_coda7542`, sem afrouxar o `uio.c`. |
 
-Os patches 0001 e 0007 não têm commit upstream: só entram seguindo os
+Os patches 0001 e 0007 (parte da espera de 60 s) não têm commit upstream: só entram seguindo os
 patches do jakaco, com crédito a ele, ou com correção própria. O 0006 e o
 0019 receberam correções próprias.

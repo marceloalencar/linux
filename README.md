@@ -24,6 +24,7 @@ kernel do SM-T110, e os scripts usados nele.
 | `sm-t110-alarmtimer` | e386a242b4e1 | `sm-t110-all` + remoção do `WARN_ON` que a Samsung trouxe de volta no alarmtimer |
 | `sm-t110-uio-poweroff` | 6cae5ed29398 | `sm-t110-alarmtimer` + mmap da SRAM de vídeo no `uio_coda7542` + desligamento do PMIC com I2C em PIO |
 | `sm-t110-security` | 539369294a1c | `sm-t110-uio-poweroff` + 10 correções de segurança posteriores ao 3.4.113 (ver docs/seguranca.md) |
+| `sm-t110-wifi-etsi` | 20b69e79435b | `sm-t110-security` + região Wi-Fi ETSI (canais 1 a 13) para países fora da tabela do driver |
 
 `sm-t110-fixes`, `sm-t110-ion` e `sm-t110-android7-config` partem todos do
 `sm-t110-stable`. O `sm-t110-all` junta os três em sequência: as correções,
@@ -43,6 +44,7 @@ está no que esse degrau acrescentou.
 6. `sm-t110-alarmtimer` (some o stack trace do `WARN_ON` no `dmesg` ao suspender)
 7. `sm-t110-uio-poweroff` (vídeo com decodificação por hardware; o tablet deve desligar de verdade pelo menu)
 8. `sm-t110-security` (se houver instabilidade, suspeitar primeiro do TPIDRURW, que mexe na troca de contexto)
+9. `sm-t110-wifi-etsi` (redes nos canais 12 e 13 devem aparecer)
 
 ## Regras seguidas
 
