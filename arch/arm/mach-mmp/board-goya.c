@@ -4271,6 +4271,16 @@ static void emei_dkb_poweroff(void)
 	union power_supply_propval val;
 	struct power_supply *psy;
 	int ret;
+#endif
+
+	/*
+	 * machine_shutdown() has stopped the other CPU by IPI. Talk to
+	 * the PMIC in PIO mode, as the panic path does, so the writes
+	 * below do not depend on the I2C interrupt.
+	 */
+	i2c_set_pio_mode();
+
+#ifdef CONFIG_BATTERY_SAMSUNG
 
 	/*
 	 * If we have a charger connected and we're powering off,
