@@ -18,6 +18,7 @@
 #include <linux/delay.h>
 #include <linux/semaphore.h>
 #include <linux/slab.h>
+#include <linux/mm.h>
 #include <linux/uio_driver.h>
 #include <linux/uio_coda7542.h>
 
@@ -383,6 +384,35 @@ static int coda7542_ioctl(struct uio_info *info, unsigned int cmd,
 	return 0;
 }
 
+/*
+ * The video SRAM (SRAM_VIDEO_BASE, 0xd100ea00 on PXA988) does not start
+ * on a page boundary, and the Marvell codec library maps the whole pages
+ * that cover it. Since 3.4.71 ("Fix a few incorrectly checked
+ * [io_]remap_pfn_range() calls"), uio_mmap_physical() refuses a mapping
+ * larger than the region itself, so that mapping fails and hardware video
+ * decoding stops. Allow the covering pages again here, for this device
+ * only; uio_mmap() has already checked the page count the same way.
+ */
+static int coda7542_mmap(struct uio_info *info, struct vm_area_struct *vma)
+{
+	unsigned long size = vma->vm_end - vma->vm_start;
+	struct uio_mem *mem;
+
+	if (vma->vm_pgoff >= MAX_UIO_MAPS || !info->mem[vma->vm_pgoff].size)
+		return -EINVAL;
+	mem = &info->mem[vma->vm_pgoff];
+	if (mem->memtype != UIO_MEM_PHYS)
+		return -EINVAL;
+	if (size > PAGE_ALIGN((mem->addr & ~PAGE_MASK) + mem->size))
+		return -EINVAL;
+
+	vma->vm_flags |= VM_IO | VM_RESERVED;
+	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+
+	return remap_pfn_range(vma, vma->vm_start, mem->addr >> PAGE_SHIFT,
+			       size, vma->vm_page_prot);
+}
+
 static int coda7542_probe(struct platform_device *pdev)
 {
 	struct resource *res, *sram_res;
@@ -476,7 +506,7 @@ static int coda7542_probe(struct platform_device *pdev)
 	cdev->uio_info.open = coda7542_open;
 	cdev->uio_info.release = coda7542_release;
 	cdev->uio_info.ioctl = coda7542_ioctl;
-	cdev->uio_info.mmap = NULL;
+	cdev->uio_info.mmap = coda7542_mmap;
 
 	if (pdev->dev.platform_data)
 		cdev->coda_features =
