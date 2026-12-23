@@ -79,7 +79,7 @@ Exceções:
 - shmat: a correção 95e91b831f87 foi revertida no mainline em 2018 e
   trocada por 8f89c007b6de; ficou a versão final.
 
-### Commits (61, na ordem do branch)
+### Commits da segunda rodada (61, na ordem do branch)
 
 | Commit | Correção | CVE | Origem |
 |---|---|---|---|
@@ -160,8 +160,43 @@ um nível de sistema de arquivos empilhado.
 | binder: UAF ao liberar buffer (a370003cc301) | o binder antigo usa a trava global `binder_lock`; a corrida é das travas finas do binder novo |
 | sdcardfs: CVE-2018-9514 e CVE-2018-9515 | o sdcardfs antigo da Samsung chama `OVERRIDE_CRED` no início das funções, antes de qualquer trava, e não troca `current->fs` |
 
+## Terceira rodada (mesmo branch, 13 commits a mais)
+
+Feita em 2026-12-23. A conferência dos CVEs da tabela acima (NVD e
+rastreadores da Red Hat, Debian e Ubuntu) confirmou todos e mostrou que a
+correção do ext4 (CVE-2016-10208) tem uma continuação (2ba3e6e8afc9, "fix
+fencepost"); sem ela o kernel pode recusar montar partições ext4 válidas.
+
+Depois foram revistos os commits do LineageOS sem marcação de CVE nem de
+stable que tocam código que compilamos (165 com cara de correção). A maioria
+ficou de fora: código de 2012–2013 que o nosso tree já tem em outra versão,
+recursos que não temos (`su` embutido, permissões por montagem, timerslack,
+memfd) ou correções revertidas depois.
+
+| Commit | Correção | Origem |
+|---|---|---|
+| 96909de41467 | ext4: fix fencepost in s_first_meta_bg validation (complemento da CVE-2016-10208) | stable 3.10 77bd57e66e07 |
+| 12fc0370b9e0 | xt_qtaguid: corrida em `if_tag_stat_update` | LineageOS jf 3e8f73497c5b |
+| 625c11f7447d | xt_qtaguid: use-after-free (2021) | AOSP android-3.18 d674148468d0 |
+| 9a5d4a2a6ec2 | qtaguid: use-after-free com `tag_ref_tree` (2017) | AOSP android-3.18 22c24eea301b (aplicado com `patch -F3`; travas revistas, iguais ao original) |
+| 5c3050374b59 | HID: leitura fora dos limites | stable 3.16 e137da9c2207 |
+| b13826372900 | ashmem: validação do tamanho no mmap | mainline 8632c614565d |
+| 3ee87df1eb34 | tty: ldisc reaproveitando campos antigos | stable 3.10 67de5f0a4a9a |
+| deef874ddf9d | SELinux: crash sem política carregada (caso do Android 4.2 com SELinux ligado) | mainline 4b14752ec4e0 |
+| e8c45c5dc54d | SELinux: crash com política inválida | mainline 5b0e7310a2a3 |
+| f7fdbcb39701 | netfilter: `%p` → `%pK` | LineageOS jf de0c68de303b |
+| 12a71d51fe51 | vmalloc: overflow com alinhamento grande | mainline afd07389d3f4 |
+| ea75980b2b26 | `recvmmsg` não devolvia o erro do socket | stable 3.10 0b5240c45e20 |
+| e7a6cf9b9aac | binder: `%p` → `%pK` nos endereços do kernel | adaptado à mão de 9b239d685a6c (LineageOS jf) |
+
+Descartadas depois de testadas: duas correções do gadget USB do Android
+(14e4fff0470b, que verifica `dev` depois de já usá-lo, e 60298c69c9fa, que
+mexe na ligação do FunctionFS).
+
+O gcc 4.6 dá três avisos novos de "pode estar não inicializada" no
+`xt_qtaguid.c` (falso positivo; o código é o mesmo do android-3.18).
+
 ## Ainda por levantar
 
-Correções sem marcação de CVE nem de stable no LineageOS não foram
-revistas uma a uma. Drivers que só o SM-T110 tem (Marvell, Samsung) não
-recebem correções de nenhuma dessas fontes.
+Drivers que só o SM-T110 tem (Marvell, Samsung) não recebem correções de
+nenhuma dessas fontes; uma auditoria dos `ioctl` deles seria manual.
