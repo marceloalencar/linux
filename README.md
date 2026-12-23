@@ -20,17 +20,23 @@ kernel do SM-T110, e os scripts usados nele.
 | `sm-t110-fixes` | 1fb2bc96ae94 | correções de bugs achados nos avisos do compilador |
 | `sm-t110-ion` | f2aef309e3ff | driver ION do android-3.4 com as mudanças da Marvell |
 | `sm-t110-android7-config` | 3edc28fa1854 | defconfig com SELinux, audit e seccomp-bpf (requisitos do Android 7) |
+| `sm-t110-all` | d709aa88f1a8 | `sm-t110-fixes` + android7-config + ION, em sequência linear |
 
 `sm-t110-fixes`, `sm-t110-ion` e `sm-t110-android7-config` partem todos do
-`sm-t110-stable` e ainda não foram combinados entre si.
+`sm-t110-stable`. O `sm-t110-all` junta os três em sequência: as correções,
+depois 352d154da946 (SELinux, audit e seccomp) e por fim d709aa88f1a8 (ION).
+Os branches separados foram mantidos.
 
 ### Ordem de teste sugerida no aparelho
+
+Cada degrau soma ao anterior; se um falhar e o anterior funcionar, a causa
+está no que esse degrau acrescentou.
 
 1. `sm-t110-rebase` (com o Android 4.x original)
 2. `sm-t110-stable`
 3. `sm-t110-fixes`
-4. `sm-t110-android7-config` (o SELinux sobe em modo permissivo por padrão: `CONFIG_SECURITY_SELINUX_DEVELOP`)
-5. `sm-t110-ion`
+4. 352d154da946 no `sm-t110-all` (o SELinux sobe em modo permissivo por padrão: `CONFIG_SECURITY_SELINUX_DEVELOP`)
+5. `sm-t110-all` (ION)
 
 ## Regras seguidas
 
@@ -59,7 +65,8 @@ make O=out pxa986_goyawifi_rev02_defconfig
 make O=out -j4
 ```
 
-Resultado no `sm-t110-stable`: zImage de cerca de 3,8 MB e 20 módulos.
+Resultado: zImage de cerca de 3,8 MB no `sm-t110-stable` e 3,9 MB no
+`sm-t110-all`, com 20 módulos.
 
 ## Etapas do trabalho
 
