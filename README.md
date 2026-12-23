@@ -22,6 +22,7 @@ kernel do SM-T110, e os scripts usados nele.
 | `sm-t110-android7-config` | 3edc28fa1854 | defconfig com SELinux, audit e seccomp-bpf (requisitos do Android 7) |
 | `sm-t110-all` | d709aa88f1a8 | `sm-t110-fixes` + android7-config + ION, em sequência linear |
 | `sm-t110-alarmtimer` | e386a242b4e1 | `sm-t110-all` + remoção do `WARN_ON` que a Samsung trouxe de volta no alarmtimer |
+| `sm-t110-uio-poweroff` | 6cae5ed29398 | `sm-t110-alarmtimer` + mmap da SRAM de vídeo no `uio_coda7542` + desligamento do PMIC com I2C em PIO |
 
 `sm-t110-fixes`, `sm-t110-ion` e `sm-t110-android7-config` partem todos do
 `sm-t110-stable`. O `sm-t110-all` junta os três em sequência: as correções,
@@ -39,6 +40,7 @@ está no que esse degrau acrescentou.
 4. 352d154da946 no `sm-t110-all` (o SELinux sobe em modo permissivo por padrão: `CONFIG_SECURITY_SELINUX_DEVELOP`)
 5. `sm-t110-all` (ION)
 6. `sm-t110-alarmtimer` (some o stack trace do `WARN_ON` no `dmesg` ao suspender)
+7. `sm-t110-uio-poweroff` (vídeo com decodificação por hardware; o tablet deve desligar de verdade pelo menu)
 
 ## Regras seguidas
 
