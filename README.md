@@ -21,6 +21,7 @@ kernel do SM-T110, e os scripts usados nele.
 | `sm-t110-ion` | f2aef309e3ff | driver ION do android-3.4 com as mudanças da Marvell |
 | `sm-t110-android7-config` | 3edc28fa1854 | defconfig com SELinux, audit e seccomp-bpf (requisitos do Android 7) |
 | `sm-t110-all` | d709aa88f1a8 | `sm-t110-fixes` + android7-config + ION, em sequência linear |
+| `sm-t110-alarmtimer` | e386a242b4e1 | `sm-t110-all` + remoção do `WARN_ON` que a Samsung trouxe de volta no alarmtimer |
 
 `sm-t110-fixes`, `sm-t110-ion` e `sm-t110-android7-config` partem todos do
 `sm-t110-stable`. O `sm-t110-all` junta os três em sequência: as correções,
@@ -37,6 +38,7 @@ está no que esse degrau acrescentou.
 3. `sm-t110-fixes`
 4. 352d154da946 no `sm-t110-all` (o SELinux sobe em modo permissivo por padrão: `CONFIG_SECURITY_SELINUX_DEVELOP`)
 5. `sm-t110-all` (ION)
+6. `sm-t110-alarmtimer` (some o stack trace do `WARN_ON` no `dmesg` ao suspender)
 
 ## Regras seguidas
 
@@ -134,6 +136,10 @@ Ver [docs/revisao-avisos.md](docs/revisao-avisos.md).
 Ver [docs/android-novo-sm-t110.md](docs/android-novo-sm-t110.md).
 Resumo: com kernel 3.4, o alvo realista é o Android 7.1. A partir do
 Android 9 o kernel precisa ser 3.18, 4.4 ou 4.9 no mínimo.
+
+### 6. Comparação com o port LineageOS 14.1 do jakaco
+
+Ver [docs/comparacao-jakaco.md](docs/comparacao-jakaco.md).
 
 ## Observações sobre os scripts
 
